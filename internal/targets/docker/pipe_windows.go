@@ -4,45 +4,53 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
+const errPipeBusy = syscall.Errno(231)
+
 func isWindows() bool { return true }
 
-// pipeConn adapts a named pipe opened as a file to net.Conn. It is a
-// best-effort path for Docker Desktop on Windows; TCP or running Greenroom
-// inside WSL is the supported route.
+// pipeConn adapts a named pipe to net.Conn. The handle is opened for
+// overlapped I/O: on a synchronous handle a pending read blocks every write,
+// and an HTTP connection always has a read pending.
 type pipeConn struct {
-	f *os.File
+	*os.File
 }
 
 func dialPipe(ctx context.Context, p string) (net.Conn, error) {
-	var f *os.File
-	var err error
-	deadline := time.Now().Add(5 * time.Second)
 	for {
-		f, err = os.OpenFile(p, os.O_RDWR, 0)
+		f, err := os.OpenFile(p, os.O_RDWR|syscall.FILE_FLAG_OVERLAPPED, 0)
 		if err == nil {
-			break
+			return &pipeConn{f}, nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("no Docker engine is listening on " + p + " (is Docker Desktop running? For Docker inside WSL set DOCKER_HOST to wsl://DISTRIBUTION)")
+		}
+		if !errors.Is(err, errPipeBusy) {
 			return nil, err
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	return &pipeConn{f: f}, nil
 }
 
-func (c *pipeConn) Read(b []byte) (int, error)         { return c.f.Read(b) }
-func (c *pipeConn) Write(b []byte) (int, error)        { return c.f.Write(b) }
-func (c *pipeConn) Close() error                       { return c.f.Close() }
-func (c *pipeConn) LocalAddr() net.Addr                { return pipeAddr(c.f.Name()) }
-func (c *pipeConn) RemoteAddr() net.Addr               { return pipeAddr(c.f.Name()) }
-func (c *pipeConn) SetDeadline(t time.Time) error      { return nil }
-func (c *pipeConn) SetReadDeadline(t time.Time) error  { return nil }
-func (c *pipeConn) SetWriteDeadline(t time.Time) error { return nil }
+// CloseWrite ends the input stream. The engine's pipe is in message mode and
+// reads a zero-byte message as end of input.
+func (c *pipeConn) CloseWrite() error {
+	_, err := c.File.Write(nil)
+	return err
+}
+
+func (c *pipeConn) LocalAddr() net.Addr  { return pipeAddr(c.Name()) }
+func (c *pipeConn) RemoteAddr() net.Addr { return pipeAddr(c.Name()) }
 
 type pipeAddr string
 

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +30,10 @@ type Options struct {
 	Token    string
 	Insecure bool
 	Version  string
+	// Loopback says the portal only listens on this machine.
+	Loopback bool
+	// Ready is called with the address once the portal accepts connections.
+	Ready func(addr string)
 }
 
 // Server serves the portal and API.
@@ -88,6 +93,7 @@ func (s *Server) routes() {
 	s.demoRoutes()
 	s.debriefRoutes()
 	s.seedRoutes()
+	s.connectRoutes()
 }
 
 func (s *Server) withHeaders(next http.Handler) http.Handler {
@@ -129,6 +135,10 @@ func (s *Server) authenticate(r *http.Request) (string, bool) {
 
 func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if msg := s.refuseForeign(r); msg != "" {
+			jsonError(w, http.StatusForbidden, msg)
+			return
+		}
 		actor, ok := s.authenticate(r)
 		if !ok {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -147,6 +157,22 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), actorKey, actor)))
 	}
+}
+
+// refuseForeign protects a portal without a token, where being able to send
+// a request is all it takes: other web sites open in the same browser can
+// send one, directly or through a name they point at 127.0.0.1.
+func (s *Server) refuseForeign(r *http.Request) string {
+	if s.opt.Token != "" {
+		return ""
+	}
+	if s.opt.Loopback && !isLoopback(r.Host) {
+		return "this portal only answers on localhost"
+	}
+	if http.NewCrossOriginProtection().Check(r) != nil {
+		return "cross-site request refused"
+	}
+	return ""
 }
 
 func actorOf(r *http.Request) string {
@@ -555,12 +581,20 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 	if s.opt.Token == "" && !s.opt.Insecure && !isLoopback(addr) {
 		return fmt.Errorf("refusing to listen on %s without a token: set GREENROOM_TOKEN (or pass --insecure to allow open access)", addr)
 	}
+	s.opt.Loopback = isLoopback(addr)
 	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("%w (is another Greenroom running? pass --listen for another port)", err)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		s.log.Info("portal listening", "addr", addr, "auth", s.opt.Token != "")
-		errCh <- srv.ListenAndServe()
+		errCh <- srv.Serve(ln)
 	}()
+	if s.opt.Ready != nil {
+		s.opt.Ready(ln.Addr().String())
+	}
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

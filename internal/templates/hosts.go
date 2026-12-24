@@ -116,3 +116,7 @@ func looseIPv4(h string) (netip.Addr, bool) {
 	v |= nums[last]
 	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
 }
+
+// IsMetadataHost is the check for text that did not come from a template
+// param, such as an address someone connects.
+func IsMetadataHost(v string) bool { return metadataHost(v) }

@@ -246,10 +246,13 @@ func (p *Prober) probeSQL(ctx context.Context, dep config.Dependency, res *Resul
 	if err != nil {
 		return err
 	}
-	res.Detail["version"] = version
+	// psql reports the platform and compiler too. The fingerprint keeps the
+	// full text, which is what earlier resets recorded.
+	short, _, _ := strings.Cut(version, " on ")
+	res.Detail["version"] = short
 	res.Detail["route"] = r.Describe()
 	res.Fingerprint = &state.Fingerprint{Kind: "sql-version", Value: version, At: p.Now()}
-	res.Message = "connected: " + version
+	res.Message = "connected: " + short
 	return nil
 }
 

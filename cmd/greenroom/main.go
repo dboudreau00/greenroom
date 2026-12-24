@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/dboudreau00/greenroom/internal/config"
+	"github.com/dboudreau00/greenroom/internal/desktop"
 	"github.com/dboudreau00/greenroom/internal/engine"
 	"github.com/dboudreau00/greenroom/internal/example"
 	"github.com/dboudreau00/greenroom/internal/seeds"
@@ -59,6 +61,10 @@ Commands:
   debriefs    demos waiting for a debrief, ratings, outcomes, top gaps and competitors
   debrief     write or update the debrief of a demo that is done
   gaps        the gaps board: list, show, set, merge, export as Markdown or CSV
+  connect     attach what already runs: a database, URL, container, Compose project,
+              workload, instance or ssh host (without arguments: list what is found)
+  open        open a dependency in a desktop tool such as DBeaver, psql or a shell
+  tools       list the desktop tools Greenroom found on this machine
   init        scaffold a workspace with the bundled example environment
   version     print the version
 
@@ -89,6 +95,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		default:
 			rest = append(rest, args[i])
 		}
+	}
+	if len(args) > 0 && args[0] == desktop.ConsoleCommand {
+		return desktop.RunConsole(args[1:])
 	}
 	if len(rest) == 0 || rest[0] == "help" || rest[0] == "-h" || rest[0] == "--help" {
 		fmt.Fprint(stdout, usage)
@@ -144,6 +153,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return c.debrief(cargs)
 	case "gaps":
 		return c.gaps(cargs)
+	case "connect":
+		return c.connect(cargs)
+	case "open":
+		return c.openIn(cargs)
+	case "tools":
+		return c.tools(cargs)
 	}
 	fmt.Fprintf(stderr, "unknown command %q\n\n%s", cmd, usage)
 	return 3
@@ -253,10 +268,11 @@ func (c *cli) serve(args []string) int {
 	token := fs.String("token", "", "portal token (default GREENROOM_TOKEN or greenroom.json)")
 	insecure := fs.Bool("insecure", false, "allow listening on a non-loopback address without a token")
 	noSched := fs.Bool("no-scheduler", false, "do not run the background prober")
+	openPortal := fs.Bool("open", false, "open the portal in the browser")
 	if err := fs.Parse(reorder(fs, args)); err != nil {
 		return 3
 	}
-	if err := c.load(false); err != nil {
+	if err := c.open(false); err != nil {
 		return c.fail(err)
 	}
 	if *listen == "" {
@@ -271,10 +287,18 @@ func (c *cli) serve(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewTextHandler(c.stderr, nil))
-	srv := server.New(c.eng, server.Options{Token: *token, Insecure: *insecure, Version: Version}, logger)
-	if !*noSched {
-		go c.eng.RunScheduler(ctx)
+	ready := func(addr string) {
+		if !*noSched {
+			go c.eng.RunScheduler(ctx)
+		}
+		_, port, _ := net.SplitHostPort(addr)
+		if *openPortal {
+			if err := desktop.OpenURL("http://localhost:" + port + "/"); err != nil {
+				fmt.Fprintln(c.stderr, "could not open the browser:", err)
+			}
+		}
 	}
+	srv := server.New(c.eng, server.Options{Token: *token, Insecure: *insecure, Version: Version, Ready: ready}, logger)
 	fmt.Fprintf(c.stderr, "greenroom %s: %d environments from %s, state in %s\n", Version, len(c.eng.Envs()), c.ws.EnvironmentsDir, c.ws.StateDir)
 	if *token == "" {
 		fmt.Fprintln(c.stderr, "no token configured: the portal is open to anyone who can reach it (loopback only unless --insecure)")
@@ -800,7 +824,7 @@ func cmdInit(dir string, args []string, stdout, stderr io.Writer) int {
 	for _, w := range written {
 		fmt.Fprintf(stdout, "  %s\n", w)
 	}
-	fmt.Fprintf(stdout, "\nNext:\n  cd %s\n  docker compose -f environments/%s/docker-compose.yml up -d\n  greenroom check %s\n  greenroom reset %s\n  greenroom serve\n", abs, example.Name, example.Name, example.Name)
+	fmt.Fprintf(stdout, "\nNext:\n  cd %s\n  docker compose -f environments/%s/docker-compose.yml up -d\n  greenroom check %s\n  greenroom snapshot %s postgres\n  greenroom reset %s\n  greenroom serve --open\n", abs, example.Name, example.Name, example.Name, example.Name)
 	return 0
 }
 

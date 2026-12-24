@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.8.0
+
+Connect what already runs, and open it in the tools on your desktop.
+
+- `Connect environment` in the portal and `greenroom connect`: paste a
+  Postgres or MySQL connection string, a URL, `host:port` or `user@host`, or
+  pick a container, Compose project, Kubernetes workload, EC2 instance, SSH
+  host or saved connection. Each is tested before anything is written. New
+  environments, or more dependencies for an existing one with its comments
+  kept. See docs/CONNECT.md.
+- Connected environments are only watched unless changes are allowed. Then
+  they get heal actions, a `baseline@v1` seed set, and snapshot and restore
+  for Postgres.
+- Connections saved in MySQL Workbench, DBeaver, HeidiSQL and the Postgres
+  password file are offered, without their passwords.
+- `Open in` on a dependency, `greenroom open` and `greenroom tools`: MySQL
+  Workbench, DBeaver, HeidiSQL, TablePlus, pgAdmin, DataGrip, Beekeeper
+  Studio, psql, mysql, Docker, kubectl, k9s, Lens, AWS CLI, SSH, PuTTY,
+  WinSCP, VS Code. Only for a browser on the same machine; no password in a
+  command line.
+- `secrets.env` next to `environment.json` fills `${NAME}` placeholders and is
+  git-ignored.
+- Docker engines over `ssh://user@host` and, on Windows, `wsl://<distribution>`.
+- `greenroom serve --open`.
+
+Fixes:
+
+- A Postgres `template` reset without a snapshot dropped the database and
+  then failed. It now stops before touching it.
+- Docker Desktop's named pipe hung on every call. It works, exec with input
+  included, and a missing engine is reported at once.
+- A portal without a token accepted requests from any web site open in the
+  same browser. Cross-site requests and foreign host names are refused.
+- Drift found by a pre-call check no longer disappears from the environment
+  page and the overview.
+- `greenroom serve` starts in a workspace without environments.
+- The example and the `saas-web` template use the platform's default Docker
+  engine instead of the Unix socket. Environments created earlier on Windows
+  need `"host": "${DOCKER_HOST}"` in their docker target.
+- MySQL through `docker exec` passes the password in the environment and
+  works with MariaDB images.
+- An environment without seed sets is no longer reported as never reset.
+
 ## 0.7.2
 
 Fixes found while capturing the README tour.

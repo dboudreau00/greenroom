@@ -231,7 +231,9 @@ func (e *Engine) StaleReport(ctx context.Context, v *Env, results []probe.Result
 	failedSince := func(t time.Time) bool {
 		return lastReset != nil && lastReset.Status == state.StatusFailed && (t.IsZero() || lastReset.StartedAt.After(t))
 	}
-	if applied == nil {
+	if applied == nil && len(v.Seeds) == 0 && v.SeedsErr == nil && pinnedID == "" {
+		// Watched only: there is no seed set to be stale against.
+	} else if applied == nil {
 		if failedSince(time.Time{}) {
 			add("stale", "", "last-reset-failed", fmt.Sprintf("no successful reset yet; the last attempt (%s ago) failed: %s", humanDuration(now.Sub(lastReset.StartedAt)), lastReset.Error), "run: greenroom reset "+v.Config.Name)
 		} else {
@@ -319,7 +321,20 @@ func (e *Engine) StaleReport(ctx context.Context, v *Env, results []probe.Result
 		}
 	}
 
-	if drift {
+	runID := ""
+	if applied != nil {
+		runID = applied.RunID
+	}
+	if !drift {
+		// Drift found earlier stays known until it is checked again or the
+		// environment is reset.
+		for _, it := range e.lastDrift(v.Config.Name, runID) {
+			if _, ok := v.Config.Dependency(it.Dep); ok {
+				rep.Items = append(rep.Items, it)
+			}
+		}
+	} else {
+		before := len(rep.Items)
 		persona := ""
 		if applied != nil {
 			persona = applied.Persona
@@ -361,6 +376,13 @@ func (e *Engine) StaleReport(ctx context.Context, v *Env, results []probe.Result
 				}
 			}
 		}
+		var found []StaleItem
+		for _, it := range rep.Items[before:] {
+			if it.Code != "drift-skipped" {
+				found = append(found, it)
+			}
+		}
+		e.rememberDrift(v.Config.Name, runID, found)
 	}
 
 	sort.SliceStable(rep.Items, func(i, j int) bool { return sevRank(rep.Items[i].Severity) < sevRank(rep.Items[j].Severity) })

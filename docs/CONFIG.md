@@ -2,8 +2,8 @@
 
 Greenroom reads plain JSON. Line comments (`//`) and block comments are
 allowed in every file, and string fields that carry hosts or secrets expand
-`${VAR}` and `${VAR:-default}` from the process environment and from the
-environment's own `env` block.
+`${VAR}` and `${VAR:-default}` from the environment's own `env` block, from
+its `secrets.env`, and from the process environment, in that order.
 
 ## Workspace: `greenroom.json`
 
@@ -19,6 +19,7 @@ Sits at the workspace root. Every field is optional.
 | `sampleRetention` | `720h` | How long uptime samples are kept. |
 | `healCooldown` | `5m` | Minimum gap between heals of the same dependency, manual or automatic. |
 | `token` | none | Portal and API token. `GREENROOM_TOKEN` overrides. Without a token the portal only binds to loopback. |
+| `desktopTools` | `true` | `false` keeps the portal from listing saved connections and opening desktop tools; see [CONNECT.md](CONNECT.md). |
 | `linkFetch` | public only | `{ "allowPrivate": false, "timeout": "15s" }`. The client that fetches brand kits from pasted links. `allowPrivate` lets it reach loopback, private and link-local addresses on any port; see [PERSONALIZE.md](PERSONALIZE.md). |
 
 ## Environment: `environments/<name>/environment.json`
@@ -35,6 +36,13 @@ Sits at the workspace root. Every field is optional.
 | `brand` | House brand for resets without a brand kit: `{ "name", "tagline", "domain", "primary", "accent" }`, colors as `#rrggbb`. See [PERSONALIZE.md](PERSONALIZE.md). |
 | `template` | Written by `greenroom new`: the template, its version, product type and the modules the environment was built with. Informational. |
 
+### Secrets: `environments/<name>/secrets.env`
+
+Optional. `NAME=value` lines and `#` comments, used only to fill `${NAME}` in
+`environment.json`; steps do not see them. `greenroom connect` writes
+passwords here and adds the file to the `.gitignore` beside it. A value that
+goes into a connection URL is percent-encoded.
+
 ### Targets
 
 Each target has a `kind` and kind-specific fields.
@@ -42,13 +50,15 @@ Each target has a `kind` and kind-specific fields.
 **docker**
 
 ```json
-"docker": { "kind": "docker", "host": "unix:///var/run/docker.sock" }
+"docker": { "kind": "docker", "host": "${DOCKER_HOST}" }
 ```
 
 `host` accepts `unix://`, `npipe://` (Windows), `tcp://host:2375` or
-`https://host:2376` with `certFile`, `keyFile`, `caFile`. Empty means
-`DOCKER_HOST` or the platform default socket. The API version is
-negotiated with the engine.
+`https://host:2376` with `certFile`, `keyFile`, `caFile`, `ssh://user@host`
+(key or agent, no password), and on Windows `wsl://<distribution>` for an
+engine inside WSL. The last two run `docker system dial-stdio` on the far
+side. Empty means `DOCKER_HOST` or the platform default: the socket, or
+Docker Desktop's pipe. The API version is negotiated with the engine.
 
 **kubernetes**
 
@@ -136,7 +146,7 @@ used, which is right when the tool runs inside the database container.
 
 | Kind | `reset.strategy` | Effect |
 | --- | --- | --- |
-| postgres | `template` | Terminate sessions, drop the database, recreate it from `reset.template` (default `<db>_golden`). Needs a snapshot first. |
+| postgres | `template` | Terminate sessions, drop the database, recreate it from `reset.template` (default `<db>_golden`). Needs a snapshot first; without the template the reset stops and the database is left alone. |
 | postgres | `schema` | Drop and recreate `reset.schema` (default `public`). |
 | postgres, mysql | `script` | Run `reset.script`, a SQL file relative to the environment directory. |
 | mysql | `schema` | Drop and recreate the database. |

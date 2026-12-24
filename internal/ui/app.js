@@ -215,20 +215,22 @@
         var data = res[0], envs = data.environments || [];
         var html = '<div class="spotlight"></div><div class="page' + (first ? '' : ' static') + '">' +
           '<header class="page-head rise"><div><h1>Demo environments</h1><div class="sub">' + envs.length + ' environment' + (envs.length === 1 ? '' : 's') + ' in <span class="mono dim">' + esc(data.environmentsDir) + '</span>, probed every <span class="mono dim">' + esc(data.probeInterval) + '</span></div></div>' +
-          '<div class="actions"><button class="btn primary" id="act-new"><span>New environment</span></button></div></header>';
+          '<div class="actions"><button class="btn" id="act-new"><span>From a template</span></button><button class="btn primary" id="act-connect"><span>Connect environment</span></button></div></header>';
         if (data.loadError) html += '<div class="alert rise">' + I.alert + '<div><b>Some environments failed to load</b><span class="small dim mono">' + esc(data.loadError) + '</span></div></div>';
         if (data.debriefsPending > 0) {
           html += '<div class="alert info rise">' + I.info + '<div><b>' + esc(plural(data.debriefsPending, 'demo') + (data.debriefsPending === 1 ? ' needs' : ' need') + ' a debrief') + '</b>' +
             '<a href="#/debriefs" class="small">Open the debrief queue</a></div></div>';
         }
         if (!envs.length) {
-          html += '<div class="card empty rise" style="margin-top:24px"><span class="icon-tile">' + I.folder + '</span><h2>No environments yet</h2><p>Start from a template with the product modules you want to show, or run <span class="mono dim">greenroom init</span> for the bundled example.</p></div>';
+          html += '<div class="card empty rise" style="margin-top:24px"><span class="icon-tile">' + I.folder + '</span><h2>No environments yet</h2><p>Connect a database, site, container or cluster you already run, or start from a template with sample data.</p><div class="actions" style="margin-top:16px"><button class="btn" data-act="new"><span>From a template</span></button><button class="btn primary" data-act="connect"><span>Connect environment</span></button></div></div>';
         } else {
           html += demoStrip(res[1]) + '<div class="grid stagger">' + envs.map(envCard).join('') + '</div>';
         }
         app.innerHTML = html + '</div>';
         var nb = document.getElementById('act-new');
         if (nb) nb.addEventListener('click', newEnvDialog);
+        document.getElementById('act-connect').addEventListener('click', function () { connectDialog(); });
+        Array.prototype.forEach.call(app.querySelectorAll('[data-act]'), function (b) { b.addEventListener('click', function () { if (b.getAttribute('data-act') === 'new') newEnvDialog(); else connectDialog(); }); });
         first = false;
       });
     };
@@ -256,6 +258,261 @@
   function templateLine(t) {
     if (!t || !t.name) return '';
     return '<div class="tpl-line"><span class="muted">' + esc(t.productType || t.name) + '</span>' + (t.modules || []).map(function (m) { return chip('green', m); }).join('') + '</div>';
+  }
+
+  // ---------- connect what already runs ----------
+  function hidePassword(s) { return String(s).replace(/^([a-z+:]*\/\/[^:\/@]*:|[^:\/@\s]+:)[^\s]*@/i, '$1•••@').replace(/(password=)\S+/ig, '$1•••'); }
+  function depCount(n) { return n + (n === 1 ? ' dependency' : ' dependencies'); }
+  function itemKey(it) { return [it.kind, it.address, it.saved, it.engine, it.container, it.project, it.context, it.namespace, it.resource, it.profile, it.region, it.instanceId].join('|'); }
+  function plainState(c) { return badge(c.state === 'running' ? 'green' : 'grey', c.state); }
+
+  function connectDialog(env) {
+    var picked = [], src = null, edited = false, seq = 0;
+    modal({
+      width: 860,
+      title: '<h2>' + (env ? 'Add a connection to ' + esc(env.title) : 'Connect an environment') + '</h2>',
+      body: '<div class="field" style="margin-top:0"><label for="cn-address">Paste an address</label><div class="cn-paste"><input type="text" class="mono" id="cn-address" autocomplete="off" spellcheck="false" placeholder="postgres://user:password@host/db, https://demo.example.com, host:port or user@host"><button class="btn" id="cn-add"><span>Add</span></button></div><div id="cn-address-error" class="small cn-bad" role="alert"></div></div>' +
+        '<div class="cn-found"><h4 class="cn-h" id="cn-where">Found on this machine</h4><button class="btn ghost small" id="cn-again" disabled><span>Look again</span></button></div><div id="cn-sources"></div>' +
+        '<h4 class="cn-h">Connecting</h4><div id="cn-picked" aria-live="polite"></div>' +
+        (env ? '' : '<div class="fields"><div class="field"><label for="cn-title">Title</label><input type="text" id="cn-title" maxlength="80" placeholder="Prospect demo"></div><div class="field"><label for="cn-name">Name</label><input type="text" id="cn-name" maxlength="63" class="mono" placeholder="prospect-demo"></div></div>') +
+        '<label class="check-row"><input type="checkbox" id="cn-allow"><span>Let Greenroom heal and reset these<span class="small muted block">Starts stopped containers, restarts containers and deployments, and restores Postgres from a snapshot you take. Off, it only watches.</span></span></label>' +
+        '<div id="cn-error"></div>',
+      footer: '<span class="small muted foot-note" id="cn-summary"></span><button class="btn ghost" data-close><span>Cancel</span></button><button class="btn primary" id="cn-go" disabled><span>' + (env ? 'Add' : 'Connect') + '</span></button>'
+    }, function (root, close) {
+      var $ = function (id) { return root.querySelector('#' + id); };
+      var alive = function () { return document.body.contains($('cn-go')); };
+      var has = function (it) { var k = itemKey(it); return picked.some(function (p) { return itemKey(p.item) === k; }); };
+      var request = function (items) {
+        var b = { items: items, allowChanges: $('cn-allow').checked };
+        if (env) b.env = env.name;
+        return b;
+      };
+      var test = function (p) {
+        var mine = ++seq;
+        p.seq = mine; p.result = null; p.error = '';
+        api('/api/v1/connect/test', { method: 'POST', body: request([p.item]) }).then(function (r) { return { r: r }; }, function (e) { return { e: e.message }; }).then(function (x) {
+          if (!alive() || p.seq !== mine) return;
+          p.result = x.r || null; p.error = x.e || '';
+          drawPicked();
+        });
+      };
+      var add = function (item, label, tool) {
+        if (has(item)) return;
+        var p = { item: item, label: label, tool: tool || '' };
+        picked.push(p);
+        test(p);
+        suggest();
+        drawPicked(); drawSources();
+      };
+      var remove = function (p) {
+        picked = picked.filter(function (x) { return x !== p; });
+        suggest(); drawPicked(); drawSources();
+      };
+      var suggest = function () {
+        if (env || edited) return;
+        var p = picked[0], t = '';
+        if (p) {
+          var it = p.item;
+          t = it.project || it.container || (it.resource || '').split('/')[1] || it.instanceId || '';
+          if (!t && it.address) { var m = it.address.match(/^[a-z+]+:\/\/(?:[^@\/]*@)?([^:\/?]+)(?::\d+)?(?:\/([^?\/]+))?/i); t = m ? (/^(postgres|mysql|maria|jdbc)/i.test(it.address) && m[2]) || m[1] : it.address.replace(/^ssh\s+/, '').split(/[@\s]/).pop(); }
+          if (!t) t = p.label;
+        }
+        $('cn-title').value = t;
+        $('cn-name').value = slug(t);
+      };
+
+      var drawPicked = function () {
+        var deps = 0, down = 0, bad = 0, waiting = 0;
+        $('cn-picked').innerHTML = picked.length ? picked.map(function (p, i) {
+          var state, rows = '';
+          if (p.error) { bad++; state = badge('red', 'not connected'); rows = '<div class="small cn-bad">' + esc(p.error) + '</div>'; }
+          else if (!p.result) { waiting++; state = '<span class="small muted cn-wait">' + I.ring + ' testing</span>'; }
+          else {
+            var res = p.result.results, dn = res.filter(function (r) { return !r.ok; }).length;
+            deps += res.length; down += dn;
+            state = badge(dn ? 'red' : 'green', dn ? dn + ' down' : res.length > 1 ? 'all ' + res.length + ' up' : 'up', { dot: true, pulse: false });
+            rows = '<ul class="cn-results">' + res.map(function (r) { return '<li><span class="cn-dot ' + (r.ok ? 'ok' : 'bad') + '"></span><b>' + esc(r.dep) + '</b><span class="small muted">' + esc(r.message) + '</span></li>'; }).join('') + '</ul>' +
+              p.result.notes.map(function (n) { return '<div class="small muted">' + esc(n) + '</div>'; }).join('');
+          }
+          var pw = p.item.kind === 'saved' && !p.ownPassword ? '<div class="cn-paste cn-pw"><input type="password" autocomplete="off" data-pw="' + i + '" aria-label="Password for ' + esc(p.label) + '" placeholder="Password"><button class="btn small" data-pw-go="' + i + '"><span>Test</span></button></div>' : '';
+          return '<div class="cn-item"><div class="cn-item-head"><b class="mono">' + esc(p.label) + '</b>' + (p.tool ? '<span class="small muted">' + esc(p.tool) + '</span>' : '') + state +
+            '<button class="btn icon ghost" data-drop="' + i + '" aria-label="Remove ' + esc(p.label) + '">' + I.x + '</button></div>' + pw + rows + '</div>';
+        }).join('') : '<p class="small muted" style="margin:6px 0 0">Nothing yet.</p>';
+        $('cn-summary').textContent = waiting ? 'Testing' : deps ? depCount(deps) + (down ? ', ' + down + ' down' : ', all up') : '';
+        $('cn-go').disabled = !picked.length || bad > 0 || waiting > 0;
+        Array.prototype.forEach.call(root.querySelectorAll('[data-drop]'), function (b) { b.addEventListener('click', function () { remove(picked[+b.getAttribute('data-drop')]); }); });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-pw-go]'), function (b) {
+          var p = picked[+b.getAttribute('data-pw-go')], inp = root.querySelector('[data-pw="' + b.getAttribute('data-pw-go') + '"]');
+          var go = function () { p.item.password = inp.value; test(p); drawPicked(); };
+          b.addEventListener('click', go);
+          inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+        });
+      };
+
+      var rows = [];
+      var row = function (item, label, detail, right, tool, extra) {
+        rows.push({ item: item, label: label, tool: tool, own: extra && extra.own });
+        return '<label class="check-row cn-row' + (extra && extra.off ? ' off' : '') + '"><input type="checkbox" data-src="' + (rows.length - 1) + '"' + (has(item) ? ' checked' : '') + (extra && extra.off ? ' disabled' : '') + '><span class="cn-main"><b>' + esc(label) + '</b><span class="small muted cn-detail">' + esc(detail) + '</span></span>' + (right || '') + '</label>';
+      };
+      var group = function (key, title, count, body, open) {
+        var was = root.querySelector('[data-group="' + key + '"]');
+        return '<details class="cn-group" data-group="' + key + '"' + ((was ? was.open : open) ? ' open' : '') + '><summary>' + esc(title) + ' <span class="muted">(' + count + ')</span></summary>' + body + '</details>';
+      };
+      var browsed = {};
+      var browseBox = function (key, body) {
+        var b = browsed[key];
+        return '<div class="cn-browse"><div class="cn-browse-head">' + body + '<button class="btn small" data-browse="' + esc(key) + '"' + (b && b.busy ? ' disabled' : '') + '><span>' + (b && b.busy ? 'Loading' : 'List') + '</span></button></div>' + (b && b.error ? '<div class="small cn-bad">' + esc(b.error) + '</div>' : '') + (b && b.html ? b.html() : '') + '</div>';
+      };
+      var drawSources = function () {
+        if (!src) return;
+        rows = [];
+        var html = '';
+        src.docker.forEach(function (e, i) {
+          if (!e.ok) { html += '<div class="small muted cn-off">' + esc(e.label + ': ' + e.message) + '</div>'; return; }
+          var body = e.projects.map(function (p) {
+            var up = p.containers.filter(function (c) { return c.state === 'running'; }).length;
+            return row({ kind: 'project', engine: e.host, project: p.name }, p.name, 'Compose project: ' + p.containers.map(function (c) { return c.name.replace(p.name + '-', ''); }).join(', '), badge(up ? 'green' : 'grey', up + ' of ' + p.containers.length + ' running'), 'Compose project');
+          }).join('') + e.containers.map(function (c) { return row({ kind: 'container', engine: e.host, container: c.name }, c.name, c.image, plainState(c), 'container'); }).join('');
+          html += group('docker' + i, e.label, e.projects.length + e.containers.length, body || '<p class="small muted">No containers.</p>', true);
+        });
+        if (src.saved.length) html += group('saved', 'Saved in your database tools', src.saved.length, src.saved.map(function (s) {
+          return row({ kind: 'saved', saved: s.id }, s.name, s.user + (s.user ? '@' : '') + s.host + (s.port ? ':' + s.port : '') + (s.database ? '/' + s.database : ''), '<span class="small muted">' + esc(s.tunnel ? s.tool + ', through SSH' : s.tool) + '</span>', s.tool, { off: s.tunnel, own: s.ownPassword });
+        }).join(''), true);
+        if (src.kubernetes.length) html += group('kube', 'Kubernetes', src.kubernetes.length, src.kubernetes.map(function (k, i) {
+          return browseBox('k' + i, '<b class="mono">' + esc(k.name) + '</b>' + (k.current ? chip('green', 'current') : '') + '<input type="text" class="mono" data-ns="' + i + '" aria-label="Namespace in ' + esc(k.name) + '" value="' + esc((browsed['k' + i] || {}).ns || k.namespace || 'default') + '">');
+        }).join(''), false);
+        if (src.aws.length) html += group('aws', 'EC2 instances', src.aws.length, src.aws.map(function (a, i) {
+          return browseBox('a' + i, '<b class="mono">' + esc(a.name) + '</b><input type="text" class="mono" data-region="' + i + '" aria-label="Region for ' + esc(a.name) + '" placeholder="region" value="' + esc((browsed['a' + i] || {}).region || a.region || '') + '">');
+        }).join(''), false);
+        if (src.ssh.length) html += group('ssh', 'SSH hosts', src.ssh.length, src.ssh.map(function (h) { return row({ kind: 'address', address: 'ssh://' + h.alias }, h.alias, (h.user ? h.user + '@' : '') + (h.host || h.alias), '', 'SSH'); }).join(''), false);
+        if (src.ports.length) html += group('ports', 'Listening on this machine', src.ports.length, src.ports.map(function (p) { return row({ kind: 'address', address: p.address }, p.address, p.label, '', p.label); }).join(''), false);
+        $('cn-sources').innerHTML = html || '<p class="small muted">Nothing found. Paste an address above.</p>';
+        Array.prototype.forEach.call(root.querySelectorAll('[data-src]'), function (cb) {
+          cb.addEventListener('change', function () {
+            var r = rows[+cb.getAttribute('data-src')];
+            if (cb.checked) { add(r.item, r.label, r.tool); if (r.own) picked[picked.length - 1].ownPassword = true; drawPicked(); }
+            else remove(picked.filter(function (p) { return itemKey(p.item) === itemKey(r.item); })[0]);
+          });
+        });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-browse]'), function (b) {
+          b.addEventListener('click', function (ev) { ev.preventDefault(); browse(b.getAttribute('data-browse')); });
+        });
+      };
+      var browse = function (key) {
+        var i = +key.slice(1), st = browsed[key] = { busy: true }, url;
+        if (key[0] === 'k') { st.ns = root.querySelector('[data-ns="' + i + '"]').value.trim(); url = '/api/v1/connect/kubernetes?context=' + encodeURIComponent(src.kubernetes[i].name) + '&namespace=' + encodeURIComponent(st.ns); }
+        else { st.region = root.querySelector('[data-region="' + i + '"]').value.trim(); url = '/api/v1/connect/ec2?profile=' + encodeURIComponent(src.aws[i].name) + '&region=' + encodeURIComponent(st.region); }
+        drawSources();
+        api(url).then(function (r) {
+          st.html = key[0] === 'k' ? function () {
+            return (r.workloads.length ? r.workloads.map(function (w) { return row({ kind: 'kubernetes', context: src.kubernetes[i].name, namespace: r.namespace, resource: w.kind + '/' + w.name }, w.name, w.kind + ', ' + (w.images || []).join(', '), badge(w.ready >= w.desired && w.desired ? 'green' : 'grey', w.ready + '/' + w.desired + ' ready'), w.kind); }).join('') : '<p class="small muted">No workloads in ' + esc(r.namespace) + '.</p>') +
+              (r.namespaces.length > 1 ? '<p class="xs muted">Namespaces: ' + esc(r.namespaces.join(', ')) + '</p>' : '');
+          } : function () {
+            return r.length ? r.map(function (n) { return row({ kind: 'ec2', profile: src.aws[i].name, region: st.region, instanceId: n.id }, n.name || n.id, n.id + ', ' + n.type, badge(n.state === 'running' ? 'green' : 'grey', n.state), 'EC2'); }).join('') : '<p class="small muted">No instances in this region.</p>';
+          };
+        }).catch(function (e) { st.error = e.message; }).then(function () { st.busy = false; if (alive()) drawSources(); });
+      };
+
+      var addAddress = function () {
+        var v = $('cn-address').value.trim();
+        if (!v) return;
+        $('cn-address').value = '';
+        add({ kind: 'address', address: v }, hidePassword(v));
+      };
+      $('cn-add').addEventListener('click', addAddress);
+      $('cn-address').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addAddress(); } });
+      $('cn-allow').addEventListener('change', function () { picked.forEach(test); drawPicked(); });
+      if (!env) {
+        $('cn-title').addEventListener('input', function () { edited = true; $('cn-name').value = slug($('cn-title').value); });
+        $('cn-name').addEventListener('input', function () { edited = true; });
+      }
+      drawPicked();
+      $('cn-address').focus();
+      var look = function () {
+        $('cn-again').disabled = true;
+        $('cn-sources').innerHTML = '<div class="skel" style="height:38px"></div><div class="skel" style="height:38px;margin-top:6px"></div>';
+        api('/api/v1/connect/sources').then(function (s) {
+          if (!alive()) return;
+          src = s;
+          $('cn-where').textContent = s.local ? 'Found on this machine' : 'Found where Greenroom runs';
+          drawSources();
+        }).catch(function (e) { if (alive()) $('cn-sources').innerHTML = '<div class="small cn-bad">' + esc(e.message) + '</div>'; })
+          .then(function () { if (alive()) $('cn-again').disabled = false; });
+      };
+      $('cn-again').addEventListener('click', look);
+      look();
+      $('cn-go').addEventListener('click', function () {
+        var go = $('cn-go'), body = request(picked.map(function (p) { return p.item; }));
+        if (!env) { body.title = $('cn-title').value.trim(); body.name = $('cn-name').value.trim() || slug(body.title); }
+        $('cn-error').innerHTML = '';
+        busy(go, 'Connecting');
+        api('/api/v1/connect', { method: 'POST', body: body }).then(function (r) {
+          close();
+          toast(env ? 'Connection added' : 'Environment connected', 'ok', r.name + ': ' + depCount(r.dependencies.length));
+          envView = null;
+          if (location.hash === '#/env/' + r.name) route(); else location.hash = '#/env/' + r.name;
+        }).catch(function (e) {
+          $('cn-error').innerHTML = '<div class="alert">' + I.alert + '<div><b>Not connected</b>' + esc(e.message) + '</div></div>';
+          go.disabled = false; go.innerHTML = '<span>' + (env ? 'Add' : 'Connect') + '</span>';
+        });
+      });
+    });
+  }
+
+  // ---------- open in a desktop tool ----------
+  function canOpen(dep, d) {
+    if (['postgres', 'mysql', 'docker', 'kubernetes', 'ec2'].indexOf(dep.kind) >= 0) return true;
+    return dep.kind === 'command' && d.targets.some(function (t) { return t.name === dep.target && t.kind === 'ssh'; });
+  }
+  function optionButtons(list) {
+    return '<div class="open-list">' + list.map(function (o) {
+      return '<button class="open-opt" data-open="' + esc(o.id) + '"><b>' + esc(o.label) + '</b><span class="small muted">' + esc([o.label === o.tool ? '' : o.tool, o.note || ''].filter(Boolean).join(', ')) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  function wireOptions(root, url, done) {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-open]'), function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        api(url, { method: 'POST', body: { tool: b.getAttribute('data-open') } }).then(function (o) { toast('Opened ' + o.tool, 'ok', o.note || ''); if (done) done(); })
+          .catch(function (e) { toast('Could not open it', 'error', e.message); }).then(function () { b.disabled = false; });
+      });
+    });
+  }
+  function openDialog(name, dep) {
+    var url = '/api/v1/environments/' + encodeURIComponent(name) + '/dependencies/' + encodeURIComponent(dep) + '/open';
+    api(url).then(function (w) {
+      modal({
+        width: 480,
+        title: '<h2>Open ' + esc(dep) + '</h2>',
+        body: (w.address ? '<div class="open-addr"><span class="mono small">' + esc(w.address) + '</span><button class="btn small" id="open-copy"><span>Copy</span></button></div>' : '') +
+          (w.options.length ? optionButtons(w.options) : '<p class="lead"' + (w.address ? ' style="margin-top:12px"' : '') + '>No tool to open here. Greenroom starts tools only for a browser on the machine it runs on; <a href="#/tools" data-close>Tools</a> lists what it found there.</p>')
+      }, function (root, close) {
+        var copy = root.querySelector('#open-copy');
+        if (copy) copy.addEventListener('click', function () {
+          navigator.clipboard.writeText(w.address).then(function () { toast('Copied', 'ok', 'without the password'); }).catch(function (e) { toast('Could not copy', 'error', e.message); });
+        });
+        wireOptions(root, url, close);
+      });
+    }).catch(function (e) { toast('Could not look for tools', 'error', e.message); });
+  }
+
+  function renderTools() {
+    stopLive();
+    envView = null;
+    setCrumbs([{ label: 'Tools' }]);
+    app.innerHTML = '<div class="spotlight"></div><div class="page"><header class="rise"><h1>Tools</h1></header><div class="skel" style="height:120px;margin-top:24px"></div></div>';
+    api('/api/v1/tools').then(function (t) {
+      var groups = {};
+      t.tools.forEach(function (x) { (groups[x.group] = groups[x.group] || []).push(x); });
+      var kinds = { postgres: 'Postgres', mysql: 'MySQL', docker: 'containers', kubernetes: 'Kubernetes', ec2: 'EC2', ssh: 'SSH hosts', folder: 'environment files', web: 'web pages' };
+      app.innerHTML = '<div class="spotlight"></div><div class="page"><header class="page-head rise"><div><h1>Tools</h1><div class="sub">' + (t.local ? t.tools.length + ' found on this machine' : 'Not available from here') + '</div></div></header>' +
+        (!t.local ? '<div class="card empty rise" style="margin-top:24px"><h2>Tools open on the machine Greenroom runs on</h2><p>Use a browser there, with the portal listening on localhost.</p></div>' :
+          '<div class="grid stagger">' + Object.keys(groups).map(function (g, i) {
+            return '<section class="card pad" style="--i:' + i + '"><h3>' + esc(g) + '</h3><ul class="tool-list">' + groups[g].map(function (x) {
+              return '<li><b>' + esc(x.name) + '</b><span class="small muted">' + esc(x.opens.map(function (k) { return kinds[k] || k; }).join(', ')) + '</span><span class="mono xs muted" title="' + esc(x.path) + '">' + esc(x.path) + '</span></li>';
+            }).join('') + '</ul></section>';
+          }).join('') + '</div>' + (t.missing.length ? '<p class="small muted section">Not installed: ' + esc(t.missing.join(', ')) + '.</p>' : '')) + '</div>';
+    }).catch(function (e) { app.innerHTML = '<div class="alert">' + I.alert + '<div><b>Could not look for tools</b>' + esc(e.message) + '</div></div>'; });
   }
 
   // ---------- new environment from a template ----------
@@ -1509,13 +1766,15 @@
     return ring(d.readiness) +
       '<div class="titles"><h1>' + esc(d.title) + '</h1><p>' + esc(d.summary) + (d.lastProbe ? ' <span class="muted">(probed ' + ago(d.lastProbe) + ')</span>' : '') + '</p>' +
       (d.description ? '<p class="desc">' + esc(d.description) + '</p>' : '') + templateLine(d.template) + '</div>' +
-      '<div class="actions"><button class="btn ghost" id="act-book"><span>Book a demo</span></button><button class="btn" id="act-check"><span>Pre-call check</span></button>' +
-      '<button class="btn primary shimmer" id="act-reset"' + (d.busy ? ' disabled' : '') + '><span>Reset to known good</span></button></div>';
+      '<div class="actions"><button class="btn ghost" id="act-book"><span>Book a demo</span></button><button class="btn' + (d.seeds.length ? '' : ' primary') + '" id="act-check"><span>Pre-call check</span></button>' +
+      (d.seeds.length ? '<button class="btn primary shimmer" id="act-reset"' + (d.busy ? ' disabled' : '') + '><span>Reset to known good</span></button>' : '') + '</div>';
   }
   function noticesHtml(d, name) {
     var html = '';
     if (d.liveDemo) html += '<div class="alert info rise">' + I.info + '<div><b>Live demo until ' + esc(hm(d.liveDemo.end)) + ': ' + esc(d.liveDemo.title) + '</b><a href="#/demos/' + esc(d.liveDemo.id) + '" class="small">Resets and snapshots are refused until it ends; open the demo</a></div></div>';
     if (d.busy) html += '<div class="alert info rise">' + I.info + '<div><b>A run is in progress</b><a href="#/env/' + esc(name) + '/run/' + esc(d.busy) + '" class="mono small">' + esc(d.busy) + '</a></div></div>';
+    var unsaved = d.seeds.length && !d.busy ? d.dependencies.filter(function (x) { return x.reset && x.reset.strategy === 'template' && !x.lastSnapshot; }) : [];
+    if (unsaved.length) html += '<div class="alert info rise">' + I.info + '<div style="flex:1"><b>Take the first snapshot</b><span class="small dim">A reset restores ' + esc(unsaved.map(function (x) { return x.name; }).join(', ')) + ' from its snapshot, and there is none yet. Take it while the data looks right.</span></div>' + unsaved.map(function (x) { return '<button class="btn small" data-first-snap="' + esc(x.name) + '"><span>Snapshot ' + esc(x.name) + '</span></button>'; }).join('') + '</div>';
     if (d.problems && d.problems.length) html += '<div class="alert rise">' + I.alert + '<div><b>Configuration problems</b>' + d.problems.map(esc).join('<br>') + '</div></div>';
     return html;
   }
@@ -1605,7 +1864,7 @@
     panel.className = 'panel ' + (animate ? 'rise' : 'static');
     panel.innerHTML = html;
     wirePanel(v.name);
-    if (v.tab === 'targets' && !v.targetStatus) loadTargets(v.name);
+    if (v.tab === 'targets') { if (v.targetStatus) loadFolder(v.name); else loadTargets(v.name); }
   }
 
   function depsTab(d) {
@@ -1626,6 +1885,7 @@
         '<td>' + spark(u.points, 24) + '<div class="small muted num" style="margin-top:4px">' + (u.total ? pct(u.percent) + ' of ' + u.total + (inc ? ', <span style="color:var(--gr-red)">incident open</span>' : '') : 'no samples') + '</div></td>' +
         '<td class="num nowrap">' + (u7.total ? pct(u7.percent) : '') + '</td>' +
         '<td><div class="cell-actions"><div class="row">' +
+        (dep.kind === 'http' && /^https?:/.test(dep.url || '') ? '<a class="btn small" href="' + esc(dep.url) + '" target="_blank" rel="noopener noreferrer"><span>Open</span></a>' : canOpen(dep, d) ? '<button class="btn small" data-open-dep="' + esc(dep.name) + '"><span>Open in</span></button>' : '') +
         (dep.hasHeal ? '<button class="btn small" data-heal="' + esc(dep.name) + '"><span>Heal (' + esc(dep.heal.action) + ')</span></button>' : '') +
         (dep.canSnapshot ? '<button class="btn small ghost" data-snap="' + esc(dep.name) + '" title="' + (dep.lastSnapshot ? 'last snapshot ' + esc(ago(dep.lastSnapshot.at)) : 'no snapshot yet') + '"><span>Snapshot</span></button>' : '') +
         '</div>' + (dep.hasReset ? '<span class="xs muted mono">reset: ' + esc(dep.reset.strategy) + '</span>' : '') + '</div></td></tr>';
@@ -1634,7 +1894,7 @@
       d.heals.map(function (h, i) {
         return '<tr style="--i:' + i + '"><td class="mono small muted nowrap">' + esc(when(h.at)) + '</td><td>' + esc(h.dep) + '</td><td class="mono small">' + esc(h.action) + '</td><td>' + chip(h.auto ? 'blue' : 'grey', h.auto ? 'automatic' : 'manual') + '</td><td>' + (h.ok ? badge('green', 'ok') : badge('red', 'failed') + ' <span class="small muted">' + esc(h.error || '') + '</span>') + '</td></tr>';
       }).join('') + '</tbody></table></div></section>' : '';
-    return '<div class="stagger"><section class="card table-wrap" style="--i:0"><div class="scroll"><table style="min-width:1080px"><thead><tr><th style="width:27%">Dependency</th><th style="width:27%">Status</th><th>Latency</th><th style="width:17%">Uptime 24h</th><th>7d</th><th class="num">Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>' + heals + '</div>';
+    return '<div class="stagger"><section class="card table-wrap" style="--i:0"><div class="table-title"><h3>Dependencies</h3><button class="btn small" id="act-add-conn"><span>Add a connection</span></button></div><div class="scroll"><table style="min-width:1080px"><thead><tr><th style="width:27%">Dependency</th><th style="width:27%">Status</th><th>Latency</th><th style="width:17%">Uptime 24h</th><th>7d</th><th class="num">Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>' + heals + '</div>';
   }
 
   function seedsTab(d) {
@@ -1674,7 +1934,7 @@
     var count = s ? s.stale : 0;
     var html = '<div class="stale-grid stagger"><section style="--i:0"><div class="stale-head"><div style="display:flex;align-items:center;gap:10px">' +
       badge(count === 0 ? 'green' : 'red', count === 0 ? 'fresh' : count + ' stale', { dot: true, size: 'md' }) +
-      '<span class="small muted">' + (drift ? 'drift queries included' : 'compared against the applied fingerprints; drift queries not run yet') + '</span></div>' +
+      '<span class="small muted">' + (drift ? 'drift queries included' : (s ? s.items : []).some(function (it) { return it.code === 'drift' || it.code === 'drift-error'; }) ? 'drift is from the last check' : 'compared against the applied fingerprints; drift queries not run yet') + '</span></div>' +
       '<button class="btn small" id="act-stale"><span>Check with drift queries</span></button></div>';
     if (!s || !s.items.length) {
       html += '<div class="card empty"><span class="icon-tile">' + I.check + '</span><h2>Nothing stale.</h2><p>' + (s && s.applied ? 'Every fingerprint matches what was recorded when <span class="mono dim">' + esc(s.applied.setId) + '</span> was applied.' : 'The applied seed set matches the pin and the files on disk.') + '</p></div>';
@@ -1710,7 +1970,8 @@
   }
 
   function targetsTab(d, status) {
-    if (!d.targets.length) return '<div class="card empty"><h2>No targets</h2><p>This environment declares none. Probes that need none (tcp, http, direct SQL) still work.</p></div>';
+    var files = '<section class="card pad env-files" style="--i:1"><div style="min-width:0"><h3>Files</h3><span class="mono small muted">' + esc(d.dir) + '</span></div><div class="actions" id="env-files"></div></section>';
+    if (!d.targets.length) return '<div class="card empty"><h2>No targets</h2><p>This environment declares none. Probes that need none (tcp, http, direct SQL) still work.</p></div>' + files;
     return '<div class="stagger"><section class="card table-wrap" style="--i:0"><div class="scroll"><table style="min-width:860px"><thead><tr><th>Target</th><th>Kind</th><th style="width:34%">Endpoint</th><th style="width:34%">Connectivity</th></tr></thead><tbody>' +
       d.targets.map(function (t, i) {
         var s = status && status.filter(function (x) { return x.name === t.name; })[0];
@@ -1718,7 +1979,13 @@
           : s.ok ? badge('green', 'reachable', { dot: true }) + ' <span class="mono xs muted">' + esc(s.message) + ' (' + dur(s.latency) + ')</span>'
           : badge('red', 'unreachable', { dot: true }) + ' <span class="mono xs muted">' + esc(s.message) + '</span>';
         return '<tr style="--i:' + i + '"><td style="color:var(--gr-text);font-weight:500">' + esc(t.name) + '</td><td>' + esc(t.kind) + '</td><td class="mono small">' + esc(t.host || '') + '</td><td>' + conn + '</td></tr>';
-      }).join('') + '</tbody></table></div></section></div>';
+      }).join('') + '</tbody></table></div></section>' + files + '</div>';
+  }
+  // loadFolder offers the environment's files when they are on this machine.
+  function loadFolder(name) {
+    var el = document.getElementById('env-files'), url = '/api/v1/environments/' + encodeURIComponent(name) + '/open';
+    if (!el) return;
+    api(url).then(function (w) { el.innerHTML = w.options.map(function (o) { return '<button class="btn small" data-open="' + esc(o.id) + '"><span>' + esc(o.label) + '</span></button>'; }).join(''); wireOptions(el, url); }).catch(function () {});
   }
   function loadTargets(name) {
     var v = envView;
@@ -1727,6 +1994,7 @@
       v.targetStatus = st;
       var el = document.getElementById('targets-tab');
       if (el) el.innerHTML = targetsTab(v.data, st);
+      loadFolder(name);
     }).catch(function (e) { toast('Target check failed', 'error', e.message); });
   }
 
@@ -1744,10 +2012,16 @@
     if (reset) reset.addEventListener('click', function () { resetDialog(envView.data, name); });
     var bookBtn = document.getElementById('act-book');
     if (bookBtn) bookBtn.addEventListener('click', function () { demoDialog('book', name); });
+    Array.prototype.forEach.call(app.querySelectorAll('[data-first-snap]'), function (b) { b.addEventListener('click', function () { snapshotDialog(name, b.getAttribute('data-first-snap')); }); });
   }
   function wirePanel(name) {
     var panel = document.getElementById('panel');
     if (!panel) return;
+    var addConn = document.getElementById('act-add-conn');
+    if (addConn) addConn.addEventListener('click', function () { connectDialog(envView.data); });
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-open-dep]'), function (b) {
+      b.addEventListener('click', function () { openDialog(name, b.getAttribute('data-open-dep')); });
+    });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-reset-persona]'), function (b) {
       b.addEventListener('click', function () { resetDialog(envView.data, name, b.getAttribute('data-reset-persona'), parseInt(b.getAttribute('data-reset-version'), 10)); });
     });
@@ -1766,8 +2040,17 @@
       });
     });
     Array.prototype.forEach.call(panel.querySelectorAll('[data-snap]'), function (b) {
-      b.addEventListener('click', function () {
-        var dep = b.getAttribute('data-snap');
+      b.addEventListener('click', function () { snapshotDialog(name, b.getAttribute('data-snap')); });
+    });
+    var bookTab = document.getElementById('act-book-tab');
+    if (bookTab) bookTab.addEventListener('click', function () { demoDialog('book', name); });
+    var stale = document.getElementById('act-stale');
+    if (stale) stale.addEventListener('click', function () {
+      busy(stale, 'Running drift queries');
+      envView.draw(false, true).then(function () { renderPanel(true); }).catch(function (e) { toast('Stale check failed', 'error', e.message); });
+    });
+  }
+  function snapshotDialog(name, dep) {
         var view = envView.data.dependencies.filter(function (x) { return x.name === dep; })[0] || {};
         modal({
           width: 460,
@@ -1786,15 +2069,6 @@
               .catch(function (e) { toast('Snapshot failed', 'error', e.message); close(); });
           });
         });
-      });
-    });
-    var bookTab = document.getElementById('act-book-tab');
-    if (bookTab) bookTab.addEventListener('click', function () { demoDialog('book', name); });
-    var stale = document.getElementById('act-stale');
-    if (stale) stale.addEventListener('click', function () {
-      busy(stale, 'Running drift queries');
-      envView.draw(false, true).then(function () { renderPanel(true); }).catch(function (e) { toast('Stale check failed', 'error', e.message); });
-    });
   }
 
   // ---------- seed set versions ----------
@@ -2064,9 +2338,10 @@
     var h = location.hash.replace(/^#\/?/, '');
     var parts = h.split('/').filter(Boolean).map(decodeURIComponent);
     var top = parts[0], isDebriefForm = top === 'demos' && parts[1] && parts[2] === 'debrief';
-    setNav(top === 'brands' ? 'brands' : top === 'debriefs' || top === 'gaps' || isDebriefForm ? 'debriefs' : top === 'demos' ? 'demos' : 'envs');
+    setNav(top === 'brands' || top === 'tools' ? top : top === 'debriefs' || top === 'gaps' || isDebriefForm ? 'debriefs' : top === 'demos' ? 'demos' : 'envs');
     var go = function (fn) { try { fn(); } catch (e) { app.innerHTML = '<div class="alert">' + I.alert + '<div><b>Error</b>' + esc(e.message) + '</div></div>'; } };
     if (top === 'brands') return go(renderBrands);
+    if (top === 'tools') return go(renderTools);
     if (top === 'debriefs') return go(function () { renderDebriefs(parts[1]); });
     if (top === 'gaps' && !parts[1]) { location.replace('#/debriefs/gaps'); return; }
     if (top === 'gaps') return go(function () { renderGap(parts[1]); });

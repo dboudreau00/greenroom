@@ -667,3 +667,58 @@ body.login { display: flex; align-items: center; justify-content: center; min-he
   .card.link:hover { transform: none; }
   .btn:active:not(:disabled) { transform: none; }
 }
+
+/* connect dialog, open menu, tools */
+.cn-h { margin-top: 18px; }
+.cn-found { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cn-paste { display: flex; gap: 8px; }
+.cn-paste input { flex: 1; min-width: 0; }
+.cn-bad { color: var(--gr-red); margin-top: 6px; overflow-wrap: anywhere; }
+.cn-off { padding: 8px 0; }
+#cn-sources { max-height: 236px; overflow-y: auto; }
+#cn-sources .cn-group:first-child { margin-top: 0; }
+.cn-group { margin-top: 8px; border: 1px solid var(--gr-border); border-radius: var(--gr-radius-control); padding: 0 12px; }
+.cn-group > summary { padding: 9px 0; font-size: 13px; font-weight: 500; cursor: pointer; }
+.cn-group[open] { padding-bottom: 8px; }
+.cn-row { margin-top: 0; padding: 7px 0; border-top: 1px solid var(--gr-border); align-items: center; }
+.cn-row input { margin-top: 0; }
+.cn-row.off { opacity: 0.55; cursor: not-allowed; }
+.cn-main { flex: 1; min-width: 0; }
+.cn-main b { display: block; color: var(--gr-text); font-weight: 500; overflow-wrap: anywhere; }
+.cn-detail { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cn-browse { border-top: 1px solid var(--gr-border); padding: 8px 0; }
+.cn-browse-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cn-browse-head b { flex: 1; min-width: 120px; font-weight: 500; font-size: 13px; }
+.cn-browse-head input, .cn-pw input { height: 28px; padding: 0 8px; width: 160px; border-radius: var(--gr-radius-control); border: 1px solid var(--gr-border); background: var(--gr-panel-2); color: var(--gr-text); font-size: 12px; }
+.cn-item { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--gr-border); border-radius: var(--gr-radius-control); background: var(--gr-panel-2); }
+.cn-item-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cn-item-head b { font-weight: 500; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.cn-item-head .badge, .cn-item-head .cn-wait { margin-left: auto; white-space: nowrap; }
+.cn-wait { display: inline-flex; align-items: center; gap: 6px; }
+.cn-item-head .btn.icon { width: 26px; height: 26px; flex-shrink: 0; }
+.cn-pw { margin: 6px 0; }
+.cn-results { list-style: none; margin: 4px 0 0; padding: 0; }
+.cn-results li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; min-width: 0; font-size: 13px; }
+.cn-results b { font-weight: 500; white-space: nowrap; }
+.cn-results .small { min-width: 0; overflow-wrap: anywhere; }
+.cn-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; align-self: center; }
+.cn-dot.ok { background: var(--gr-green); }
+.cn-dot.bad { background: var(--gr-red); }
+.open-addr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--gr-border); border-radius: var(--gr-radius-control); background: var(--gr-panel-2); }
+.open-list { display: grid; gap: 6px; margin-top: 12px; }
+.open-list:first-child { margin-top: 0; }
+.open-opt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 12px; text-align: left; font: inherit; font-size: 13px; color: var(--gr-text); cursor: pointer; border: 1px solid var(--gr-border); border-radius: var(--gr-radius-control); background: var(--gr-panel-2); transition: border-color var(--gr-dur-fast); }
+.open-opt:hover { border-color: var(--gr-green-line); }
+.open-opt:focus-visible { box-shadow: var(--gr-focus); outline: none; }
+.open-opt b { font-weight: 500; }
+.tool-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.tool-list li { display: grid; padding: 8px 0; border-bottom: 1px solid var(--gr-border); }
+.tool-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.tool-list b { font-weight: 500; font-size: 13px; }
+.tool-list .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.env-files { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+@media (max-width: 640px) {
+  .cn-item-head { flex-wrap: wrap; }
+  .cn-paste { flex-wrap: wrap; }
+  .cn-paste input { flex-basis: 100%; }
+}

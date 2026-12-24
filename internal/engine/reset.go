@@ -373,16 +373,20 @@ func (e *Engine) resetPostgres(ctx context.Context, v *Env, dep config.Dependenc
 		if tpl == "" {
 			tpl = db + "_golden"
 		}
-		snap, _ := e.store.Snapshot(v.Config.Name, dep.Name)
-		if snap == nil {
-			rec.Warn(step, "no snapshot record for %s; assuming template %s exists", dep.Name, tpl)
-		}
 		maint, err := runner.WithDatabase("postgres")
 		if err != nil {
 			return "", err
 		}
 		defer maint.Close()
 		runner.Close()
+		// The database is dropped next, so the template has to be there.
+		found, err := maint.Scalar(ctx, "SELECT count(*) FROM pg_database WHERE datname = "+pgLiteral(tpl))
+		if err != nil {
+			return "", fmt.Errorf("could not look for template %s: %w", tpl, err)
+		}
+		if strings.TrimSpace(found) != "1" {
+			return "", fmt.Errorf("template database %s does not exist, so %s was left alone (run: greenroom snapshot %s %s)", tpl, db, v.Config.Name, dep.Name)
+		}
 		rec.Info(step, "dropping %s (terminating its sessions first)", db)
 		if err := pgDropDatabase(ctx, maint, db); err != nil {
 			return "", err

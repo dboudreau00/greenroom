@@ -23,10 +23,10 @@
 
 ## Tour
 
-Templates, personalization, demo bookings, debriefs and seed versioning, on seeded demo data.
+Connecting what you run, templates, personalization, demo bookings, debriefs and seed versioning, on seeded sample data.
 
 <p align="center">
-  <a href="docs/screenshots"><img src="docs/screenshots/tour.webp" width="900" alt="Greenroom tour: overview, templates, a personalized environment, brand kits, the demo tracker, a demo journal, a debrief, the gaps board, insights and a seed set comparison"></a>
+  <a href="docs/screenshots"><img src="docs/screenshots/tour.webp" width="900" alt="Greenroom tour: overview, connecting an environment, the first snapshot, opening a database in a desktop tool, templates, a personalized environment, brand kits, the demo tracker, a demo journal, a debrief, the gaps board, insights and a seed set comparison"></a>
 </p>
 
 <details>
@@ -36,6 +36,14 @@ Templates, personalization, demo bookings, debriefs and seed versioning, on seed
   <tr>
     <td width="50%"><img src="docs/screenshots/tour-overview.png" width="430" alt="Overview"><br>Overview: readiness, upcoming demos and debriefs waiting</td>
     <td width="50%"><img src="docs/screenshots/tour-new-environment.png" width="430" alt="New environment dialog"><br>Templates: pick the product and the modules the demo shows</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tour-connect.png" width="430" alt="Connect dialog"><br>Connect: paste an address or pick what was found, tested before it is saved</td>
+    <td><img src="docs/screenshots/tour-first-snapshot.png" width="430" alt="A connected environment"><br>A connected environment, waiting for its first snapshot</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tour-open-in.png" width="430" alt="Open in menu"><br>Open a database in the tools on your desktop</td>
+    <td><img src="docs/screenshots/tour-tools.png" width="430" alt="Tools page"><br>Tools: what was found on this machine</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/tour-environment.png" width="430" alt="Environment page"><br>An environment built from a template, personalized for a prospect</td>
@@ -105,6 +113,25 @@ reset left behind.
 an interval. Every dependency gets 24 hour and 7 day uptime, an incident
 list, and, when marked `autoHeal`, gets started, restarted or scaled back
 without anyone watching.
+
+## Connect what you already run
+
+Paste a connection string, a URL, `host:port` or `user@host`, or pick from
+what Greenroom finds: Docker engines and Compose projects (Docker Desktop,
+contexts, and Docker inside WSL), Kubernetes contexts, AWS profiles, SSH
+hosts, and the connections saved in MySQL Workbench, DBeaver and HeidiSQL.
+Everything is tested first, then written as a normal environment.
+
+```bash
+greenroom connect                     # what is there to connect
+greenroom connect project:shop https://shop.example.com --title "Shop demo"
+greenroom open shop-demo db           # DBeaver, MySQL Workbench, psql, a shell, ...
+```
+
+A connected environment is only watched until you allow more; then
+Postgres can be snapshotted and restored, containers restarted and
+deployments rolled out. Passwords go to a git-ignored `secrets.env`, not to
+`environment.json`. See [docs/CONNECT.md](docs/CONNECT.md).
 
 ## Start from a template
 
@@ -191,8 +218,12 @@ greenroom check acme-demo                        # GREEN / AMBER / RED, exit 0 /
 greenroom snapshot acme-demo postgres            # capture the known-good template
 greenroom reset acme-demo                        # restore it and apply the pinned seed set
 greenroom stale acme-demo                        # what drifted since
-greenroom serve                                  # portal on http://127.0.0.1:8470
+greenroom serve --open                           # portal on http://127.0.0.1:8470
 ```
+
+With Docker inside WSL and Greenroom on Windows, set
+`DOCKER_HOST=wsl://<distribution>` first. `greenroom serve --open` in an empty
+directory works too: the portal then starts with Connect and the templates.
 
 ```
 $ greenroom check acme-demo
@@ -219,7 +250,7 @@ container image at `ghcr.io/dboudreau00/greenroom`.
 
 | Platform | Target kind | Probes | Reset and heal | Seed steps run |
 | --- | --- | --- | --- | --- |
-| Docker | `docker` (socket, npipe, tcp, tls) | container running and healthy | restart, recreate, snapshot restore; start, restart | docker exec |
+| Docker | `docker` (socket, npipe, tcp, tls, `ssh://`, `wsl://`) | container running and healthy | restart, recreate, snapshot restore; start, restart | docker exec |
 | Kubernetes, EKS | `kubernetes` (kubeconfig with exec plugins, in-cluster, explicit token) | deployment, statefulset, daemonset, pod ready | rollout restart; scale | pod exec over WebSocket |
 | EC2 | `aws` (env, profile with assume role, IRSA, task role, instance profile) | instance running and status checks | reboot; start | SSM Run Command |
 | SSH host | `ssh` | command probes | command | ssh with stdin |
@@ -262,8 +293,9 @@ ssh host.
 
 ## The portal
 
-`greenroom serve` hosts a token-protected UI over the same engine. One-click
-pre-call check, a reset dialog with persona and version, heal and snapshot
+`greenroom serve` hosts a token-protected UI over the same engine. Connect
+an environment, open its dependencies in desktop tools, one-click pre-call
+check, a reset dialog with persona and version, heal and snapshot
 buttons per dependency, a seed set browser that compares versions and
 creates the next one, live run logs over server-sent
 events, and a JSON API for automation.
@@ -294,6 +326,9 @@ decorative animation turns itself off under `prefers-reduced-motion`.
 | `greenroom reset <env> [persona@vN] [--brand slug] [--override]` | Reset strategies, seed steps, verify, record; personalized for a brand kit | 0 ok, 1 failed |
 | `greenroom snapshot <env> <dep>` | Capture a Postgres template or a Docker commit with volumes | |
 | `greenroom heal <env> <dep>` | Run a dependency's heal action and re-probe | |
+| `greenroom connect [what...] [--name n] [--to env] [--allow-changes] [--dry-run]` | Attach what already runs, or list what was found | 0 all up, 1 something down |
+| `greenroom open <env> [dependency] [--with tool]` | Open a dependency, or the environment's folder, in a desktop tool | |
+| `greenroom tools` | Desktop tools found on this machine | |
 | `greenroom new <env> --template t [--modules a,b]` | Create an environment from a template | |
 | `greenroom templates [name]` | Templates, their modules, personas and params | |
 | `greenroom brand fetch <url> [--slug s] [--name n] [--replace]` | Build a brand kit from a prospect's site | |
@@ -305,7 +340,7 @@ decorative animation turns itself off under `prefers-reduced-motion`.
 | `greenroom seeds diff <env> <from> <to> [--stat] [--json]` | Compare two seed sets: files, line diffs, steps and verify checks | 0 identical, 1 different |
 | `greenroom seeds bump <env> <persona> [--from vN] [--title t] [--pin]` | Copy a seed set to the next version, comments kept; optionally pin it | |
 | `greenroom seeds <env>`, `envs`, `targets`, `validate` | Listings and config checks | |
-| `greenroom serve` | Portal, API and the background prober | |
+| `greenroom serve [--open]` | Portal, API and the background prober | |
 | `greenroom init` | Scaffold a workspace with the bundled example | |
 
 Every command takes `--json`. `-C dir` points at the workspace.
@@ -319,12 +354,14 @@ Every command takes `--json`. `-C dir` points at the workspace.
 | EKS with IRSA | [deploy/eks](deploy/eks/README.md) |
 | EC2 with systemd, instance profile and a scoped IAM policy | [deploy/ec2](deploy/ec2/README.md) |
 
-Set `GREENROOM_TOKEN`. Without a token the portal only binds to loopback.
+Set `GREENROOM_TOKEN`. Without a token the portal only binds to loopback and
+refuses requests from other sites.
 DSN passwords and authorization headers never appear in API responses or
 run logs.
 
 ## Documentation
 
+- [docs/CONNECT.md](docs/CONNECT.md): connecting what you run, saved connections, desktop tools
 - [docs/CONFIG.md](docs/CONFIG.md): every field of the workspace, environment, target and dependency files
 - [docs/SEEDS.md](docs/SEEDS.md): the seed set format, step kinds, what a reset does, the stale rules
 - [docs/TEMPLATES.md](docs/TEMPLATES.md): environment templates, product modules, writing your own

@@ -294,3 +294,53 @@ func TestTemplatesAndCreate(t *testing.T) {
 		}
 	}
 }
+
+func loopbackServer(t *testing.T, eng *engine.Engine, token string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(New(eng, Options{Token: token, Version: "test", Loopback: true}, slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func call(t *testing.T, method, url, body string, headers ...string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, strings.NewReader(body))
+	for i := 0; i+1 < len(headers); i += 2 {
+		if headers[i] == "Host" {
+			req.Host = headers[i+1]
+		} else {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+	}
+	resp, b := do(t, req)
+	return resp.StatusCode, b
+}
+
+func TestPortalWithoutTokenRefusesOtherSites(t *testing.T) {
+	_, eng := newTestServer(t, "")
+	srv := loopbackServer(t, eng, "")
+	check := srv.URL + "/api/v1/environments/demo/check"
+	for _, c := range []struct {
+		name    string
+		want    int
+		headers []string
+	}{
+		{"a script", 200, nil},
+		{"the portal itself", 200, []string{"Origin", srv.URL, "Sec-Fetch-Site", "same-origin"}},
+		{"another site", 403, []string{"Origin", "https://evil.example"}},
+		{"another site, no Origin", 403, []string{"Sec-Fetch-Site", "cross-site"}},
+		{"another port", 403, []string{"Origin", "http://127.0.0.1:1"}},
+		{"a name pointed at loopback", 403, []string{"Host", "evil.example"}},
+	} {
+		if code, body := call(t, "POST", check, "", c.headers...); code != c.want {
+			t.Errorf("%s: %d, want %d: %s", c.name, code, c.want, body)
+		}
+	}
+	if code, _ := call(t, "GET", srv.URL+"/api/v1/overview", "", "Host", "evil.example"); code != 403 {
+		t.Errorf("a rebound name can read: %d", code)
+	}
+	withToken := loopbackServer(t, eng, "secret")
+	if code, _ := call(t, "GET", withToken.URL+"/api/v1/overview", "", "Host", "demo.example.com", "Authorization", "Bearer secret"); code != 200 {
+		t.Errorf("a portal with a token behind a proxy: %d", code)
+	}
+}
