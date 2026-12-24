@@ -20,7 +20,7 @@
       "APP_WEB_URL": "http://127.0.0.1:{{webPort}}/"
     },
     "targets": {
-      "docker": { "kind": "docker", "host": "${DOCKER_HOST:-unix:///var/run/docker.sock}" },
+      "docker": { "kind": "docker", "host": "${DOCKER_HOST}" },
       "local": { "kind": "local" }
     },
     "dependencies": [

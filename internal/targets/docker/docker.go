@@ -1,6 +1,6 @@
 // Package docker is a small Docker Engine API client built on net/http. It
-// speaks to a Unix socket, a Windows named pipe, or a TCP endpoint with or
-// without TLS, and implements the pieces Greenroom needs: inspect, start,
+// speaks to a Unix socket, a Windows named pipe, a TCP endpoint with or
+// without TLS, or an engine behind ssh or inside WSL, and implements the pieces Greenroom needs: inspect, start,
 // stop, restart, exec with streamed output, commit, create, archive in and
 // out, and volume removal.
 package docker
@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -166,12 +167,22 @@ func New(opt Options) (*Client, error) {
 		if tlsCfg != nil {
 			c.base = "https://" + addr
 		}
+	case "ssh", "wsl":
+		argv, err := dialCommand(u)
+		if err != nil {
+			return nil, err
+		}
+		c.dial = func(context.Context) (net.Conn, error) { return dialProc(host, argv) }
+		c.base = "http://docker"
 	default:
 		return nil, fmt.Errorf("docker host %q: unsupported scheme %q", host, u.Scheme)
 	}
 	tr := &http.Transport{
 		DialContext:     func(ctx context.Context, _, _ string) (net.Conn, error) { return c.dial(ctx) },
 		TLSClientConfig: tlsCfg,
+		// Behind ssh or WSL every open connection is a running process.
+		IdleConnTimeout:     20 * time.Second,
+		MaxIdleConnsPerHost: 4,
 	}
 	if tlsCfg != nil {
 		tr.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) { return c.dial(ctx) }
@@ -179,6 +190,9 @@ func New(opt Options) (*Client, error) {
 	c.http = &http.Client{Transport: tr}
 	return c, nil
 }
+
+// Close ends idle connections. The client stays usable.
+func (c *Client) Close() { c.http.CloseIdleConnections() }
 
 // Host returns the configured endpoint.
 func (c *Client) Host() string { return c.host }
@@ -302,6 +316,9 @@ type Container struct {
 	HostConfig      map[string]json.RawMessage `json:"HostConfig"`
 	NetworkSettings struct {
 		Networks map[string]map[string]json.RawMessage `json:"Networks"`
+		Ports    map[string][]struct {
+			HostPort string `json:"HostPort"`
+		} `json:"Ports"`
 	} `json:"NetworkSettings"`
 }
 
@@ -315,6 +332,63 @@ func (c *Container) ImageRef() string {
 		json.Unmarshal(raw, &s)
 	}
 	return s
+}
+
+// Port is one port of a listed container. Public is 0 when it is not
+// published on the host.
+type Port struct {
+	IP      string `json:"IP"`
+	Private int    `json:"PrivatePort"`
+	Public  int    `json:"PublicPort"`
+	Type    string `json:"Type"`
+}
+
+// Listed is one container of a list.
+type Listed struct {
+	ID     string            `json:"Id"`
+	Names  []string          `json:"Names"`
+	Image  string            `json:"Image"`
+	State  string            `json:"State"`
+	Status string            `json:"Status"`
+	Ports  []Port            `json:"Ports"`
+	Labels map[string]string `json:"Labels"`
+}
+
+// Name is the container name without the leading slash.
+func (l Listed) Name() string {
+	if len(l.Names) == 0 {
+		return ""
+	}
+	return strings.TrimPrefix(l.Names[0], "/")
+}
+
+// List returns every container, stopped ones included.
+func (c *Client) List(ctx context.Context) ([]Listed, error) {
+	var out []Listed
+	err := c.do(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"true"}}, nil, &out)
+	return out, err
+}
+
+// Env returns a variable of the container's configuration.
+func (c *Container) Env(name string) string {
+	var list []string
+	json.Unmarshal(c.Config["Env"], &list)
+	for _, kv := range list {
+		if k, v, _ := strings.Cut(kv, "="); k == name {
+			return v
+		}
+	}
+	return ""
+}
+
+// PublishedPort returns the host port bound to a container port, or 0.
+func (c *Container) PublishedPort(private int) int {
+	for _, b := range c.NetworkSettings.Ports[fmt.Sprintf("%d/tcp", private)] {
+		if n, err := strconv.Atoi(b.HostPort); err == nil {
+			return n
+		}
+	}
+	return 0
 }
 
 // Inspect returns a container by name or id.
