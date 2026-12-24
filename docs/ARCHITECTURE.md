@@ -5,13 +5,15 @@ cmd/greenroom            CLI and "serve"
 internal/config          workspace and environment schema, loading, validation, ${VAR} expansion
 internal/seeds           seed set discovery, manifest validation, content hashing
 internal/templates       built-in and workspace templates, module resolution, rendering
+internal/connect         pasted addresses, discovery, and turning both into dependencies and targets
+internal/desktop         installed desktop tools, how each is started, saved connections
 internal/brand           brand kits: page extraction, image typing and SVG checks, placeholder rendering
 internal/webfetch        the guarded HTTP client for links people paste (public addresses only)
 internal/demos           demo records, their journal and debrief (files), text cleaning, the iCalendar export
 internal/gaps            gap registry (files), scores from mentions, title suggestions, Markdown and CSV export
 internal/state           applied record, uptime samples, runs, snapshots, heal events (files)
 internal/targets         Executor / Copier / Pinger contracts and helpers
-  docker/                Docker Engine API over unix, npipe or tcp, exec with hijacked stream
+  docker/                Docker Engine API over unix, npipe, tcp, ssh or WSL, exec with hijacked stream
   kube/                  Kubernetes API, kubeconfig JSON + exec plugins, pod exec over WebSocket
   ws/                    minimal RFC 6455 client used by kube
   aws/                   credential chain, SigV4, EC2 query API, SSM Run Command
@@ -36,6 +38,18 @@ instance launch time, certificate serial, HTTP version header). Results
 become `state.Sample` rows in `samples.jsonl` and the engine's in-memory
 "latest" map.
 
+**Connect.** `connect.Build` resolves each item into dependencies and targets
+on top of an empty or existing environment and keeps passwords apart.
+`engine.Connect` renders the file, loads that text with the code a reload
+uses, probes it, and only then writes: a new environment through a hidden
+directory and a rename, an existing one by editing its text so comments
+survive.
+
+**Open.** `engine.Conns` describes how a dependency is reached, and
+`desktop.Plan` builds an argument list from a fixed catalog. There is no
+shell. Terminal programs run under the greenroom binary in a new window,
+which stays open when they fail.
+
 **Check.** `engine.Check` probes, records samples, computes the stale
 report and folds both into a readiness of green, amber or red. With
 `Record` it is also stored as a run so the portal shows history.
@@ -43,7 +57,10 @@ report and folds both into a readiness of green, amber or red. With
 **Stale.** `engine.StaleReport` compares the pin with the applied record
 (set id, hash and file digests, age), live fingerprints with the ones
 captured after the reset, and optionally evaluates drift checks against
-absolute expectations or the baselines recorded at reset.
+absolute expectations or the baselines recorded at reset. What the drift
+checks last found stays in the report until they run again or the
+environment is reset. An environment without seed sets has nothing to be
+stale against.
 
 **Reset.** `engine.runReset` is a recorded run: preflight (probe, heal,
 abort unless forced), reset strategies per dependency, steps, verify, then a

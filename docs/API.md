@@ -12,6 +12,15 @@ the portal session cookie. Responses are JSON. Errors are
 | POST | `/api/v1/reload` | Re-read environment and seed files. |
 | GET | `/api/v1/templates` | Environment templates with their modules, personas and params. |
 | POST | `/api/v1/environments` | Create an environment from a template. Body `{"template":"saas-web","name":"acme-crm","title":"Acme CRM","modules":["billing"],"persona":"cfo","params":{"webPort":"8096"},"dryRun":false}`. 201 with the plan, 200 for a dry run, 409 when the name is taken. |
+| GET | `/api/v1/connect/sources` | What can be connected: Docker engines with their projects and containers, Kubernetes contexts, AWS profiles and, at this machine only (`local`), saved connections, SSH hosts and listening ports. |
+| GET | `/api/v1/connect/kubernetes?context=&namespace=` | Workloads and namespaces of a context. 502 when the cluster does not answer. |
+| GET | `/api/v1/connect/ec2?profile=&region=` | Instances of a region. |
+| POST | `/api/v1/connect/test` | Resolve and probe without writing. Body `{"env":"shop","items":[...],"allowChanges":false}`; `env` is optional. An item is `{"kind":"address","address":"postgres://..."}`, `{"kind":"container","engine":"","container":"db"}`, `{"kind":"project","engine":"","project":"shop"}`, `{"kind":"kubernetes","context":"demo","namespace":"shop","resource":"deployment/web"}`, `{"kind":"ec2","profile":"demo","region":"us-east-1","instanceId":"i-..."}` or `{"kind":"saved","saved":"<id>","password":"..."}`. Returns `dependencies`, `results`, `notes`, `resets` and `snapshots`. |
+| POST | `/api/v1/connect` | The same, written: a new environment from `name`, `title`, `owner`, or more dependencies for `env`. 201, 409 when the name is taken. A dependency that is down does not stop it. |
+| GET | `/api/v1/tools` | Desktop tools found, and those that were not. Empty unless `local`. |
+| GET | `/api/v1/environments/{env}/dependencies/{dep}/open` | The connection string without its password, and the tools that open it. |
+| POST | `/api/v1/environments/{env}/dependencies/{dep}/open` | Body `{"tool":"dbeaver.open"}`. Starts the tool. 403 unless the browser is on the machine Greenroom runs on, 404 for a tool that is not installed. |
+| GET, POST | `/api/v1/environments/{env}/open` | The same for the environment's folder. |
 | GET | `/api/v1/environments/{env}?drift=true` | Full detail: dependencies with uptime, seed sets, runs, snapshots, heals, stale report, targets. |
 | POST | `/api/v1/environments/{env}/check?record=true&drift=true` | Run the pre-call check now; returns the report. |
 | GET | `/api/v1/environments/{env}/stale?drift=true` | Stale report only. |
@@ -54,6 +63,9 @@ the portal session cookie. Responses are JSON. Errors are
 
 Mutating requests made with the session cookie must also send
 `X-Requested-With: greenroom`. Bearer requests do not.
+
+A portal without a token refuses requests that come from another site, and
+answers only to a loopback host name when it listens on loopback.
 
 An optional `X-Actor` header (under 64 characters) is appended to the actor
 recorded on runs, so automation can say who asked.

@@ -19,6 +19,14 @@ the place that can see the most of your demo estate.
   loopback unless `--insecure` is passed.
 - Mutating calls from the browser need the `X-Requested-With: greenroom`
   header, which the UI sends; that blocks cross-site form posts.
+- A portal without a token refuses cross-site requests and, on loopback,
+  any host name that is not loopback, so a web page open in the same
+  browser can not drive it.
+- Desktop tools and saved connections are for a browser on the same
+  machine, with the portal on loopback and no proxy in between. A hosted
+  portal never offers them. `desktopTools: false` turns them off.
+- Anyone who may use the portal may connect any address it can reach.
+  Link-local and cloud metadata addresses are refused.
 - Links people paste for brand kits are fetched by one guarded client:
   http and https on ports 80 and 443, every dialled address checked
   after DNS so loopback, private, link-local and metadata addresses are
