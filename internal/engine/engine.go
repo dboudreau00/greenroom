@@ -53,6 +53,7 @@ type Engine struct {
 	loadErr  error
 	latest   map[string]map[string]probe.Result
 	active   map[string]*recorder
+	drift    map[string]knownDrift
 	brands   *brand.Store
 	demos    *demos.Store
 	gaps     *gaps.Store
@@ -67,7 +68,7 @@ func New(ws *config.Workspace, store *state.Store, logger *slog.Logger) *Engine 
 		logger = slog.Default()
 	}
 	return &Engine{ws: ws, store: store, log: logger, Now: time.Now,
-		envs: map[string]*Env{}, latest: map[string]map[string]probe.Result{}, active: map[string]*recorder{}, Version: "dev",
+		envs: map[string]*Env{}, latest: map[string]map[string]probe.Result{}, active: map[string]*recorder{}, drift: map[string]knownDrift{}, Version: "dev",
 		brands:  brand.Open(store.Dir()),
 		demos:   demos.Open(store.Dir()),
 		gaps:    gaps.Open(store.Dir()),
@@ -155,6 +156,28 @@ func (e *Engine) setLatest(env string, results []probe.Result) {
 	for _, r := range results {
 		m[r.Dep] = r
 	}
+}
+
+// knownDrift is what the last drift queries found, for the reset they were
+// compared with.
+type knownDrift struct {
+	runID string
+	items []StaleItem
+}
+
+func (e *Engine) rememberDrift(env, runID string, items []StaleItem) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.drift[env] = knownDrift{runID, items}
+}
+
+func (e *Engine) lastDrift(env, runID string) []StaleItem {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if d := e.drift[env]; d.runID == runID {
+		return d.items
+	}
+	return nil
 }
 
 // Latest returns the most recent probe result per dependency.

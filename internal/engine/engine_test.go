@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/dboudreau00/greenroom/internal/config"
 	"github.com/dboudreau00/greenroom/internal/probe"
 	"github.com/dboudreau00/greenroom/internal/seeds"
+	"github.com/dboudreau00/greenroom/internal/sqlrun"
 	"github.com/dboudreau00/greenroom/internal/state"
 )
 
@@ -160,7 +162,7 @@ func newFixture(t *testing.T) *fixture {
 			{Name: "script", Kind: seeds.StepShell, Target: "local", File: "notes.txt", ContinueOnError: true},
 		}, Verify: []seeds.Check{{Name: "home", Kind: "http", URL: f.api.srv.URL + "/healthz", ExpectStatus: 200}}}
 	}
-	f.writeSeed(t, "cfo", 1, seedStep("v1"), map[string]string{"notes.txt": "echo hello from a script"})
+	f.writeSeed(t, "cfo", 1, seedStep("v1"), map[string]string{"notes.txt": `echo "hello from a script"`})
 	f.writeSeed(t, "cfo", 2, seedStep("v2"), map[string]string{"notes.txt": "echo hello from v2"})
 	f.writeSeed(t, "slow", 1, seeds.Manifest{Steps: []seeds.Step{{Name: "nap", Kind: seeds.StepCommand, Target: "local", Command: helper("sleep", "1500")}}}, nil)
 	ws, err := config.LoadWorkspace(f.dir)
@@ -249,6 +251,9 @@ func TestCheckResetAndStale(t *testing.T) {
 		t.Fatalf("drift: %s %+v", itemCodes(sr), sr.Items)
 	}
 	os.WriteFile(f.countFile, []byte("5\n"), 0o644)
+	if sr, _ = f.eng.StaleReport(ctx, v, nil, true); sr.Stale != 0 {
+		t.Fatalf("drift undone: %s", itemCodes(sr))
+	}
 
 	// Seed file edited after the reset.
 	os.WriteFile(filepath.Join(f.envDir, "seeds", "cfo", "v1", "notes.txt"), []byte("echo changed"), 0o644)
@@ -258,7 +263,7 @@ func TestCheckResetAndStale(t *testing.T) {
 	if !strings.Contains(itemCodes(sr), "seed-changed") || !strings.Contains(sr.Items[0].Message, "notes.txt (modified)") {
 		t.Fatalf("seed-changed: %s %+v", itemCodes(sr), sr.Items)
 	}
-	os.WriteFile(filepath.Join(f.envDir, "seeds", "cfo", "v1", "notes.txt"), []byte("echo hello from a script"), 0o644)
+	os.WriteFile(filepath.Join(f.envDir, "seeds", "cfo", "v1", "notes.txt"), []byte(`echo "hello from a script"`), 0o644)
 	f.eng.Reload()
 	v, _ = f.eng.Env("demo")
 
@@ -491,5 +496,97 @@ func TestCompareDrift(t *testing.T) {
 	}
 	if humanDuration(90*time.Minute) != "1h30m" || humanDuration(3*24*time.Hour) != "3d" || humanDuration(45*time.Second) != "45s" {
 		t.Fatal("humanDuration")
+	}
+}
+
+func emptyEngine(t *testing.T) *Engine {
+	t.Helper()
+	ws, err := config.LoadWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.Open(ws.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(ws, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func TestKnownDriftStays(t *testing.T) {
+	e := emptyEngine(t)
+	dir := filepath.Join(e.ws.EnvironmentsDir, "x")
+	os.MkdirAll(dir, 0o755)
+	marker := filepath.Join(dir, "count")
+	os.WriteFile(marker, []byte("7\n"), 0o644)
+	five := 5.0
+	env := config.Environment{Env: map[string]string{"GO_WANT_HELPER_PROCESS": "1"}, Dependencies: []config.Dependency{{Name: "a", Kind: config.KindCommand, Command: helper("echo", "up"),
+		Drift: []config.DriftCheck{{Name: "orders", Command: helper("cat", marker), Expect: &five}}}}}
+	if err := config.WriteJSON(filepath.Join(dir, config.EnvironmentFile), env); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	readiness := func() string {
+		v, _ := e.Env("x")
+		return e.Summary(ctx, v).Readiness
+	}
+	if rep, err := e.Check(ctx, "x", CheckOptions{Drift: true}); err != nil || rep.Readiness != Amber {
+		t.Fatalf("check with drift: %+v %v", rep, err)
+	}
+	if got := readiness(); got != Amber {
+		t.Errorf("after a check that found drift the summary says %s", got)
+	}
+	os.WriteFile(marker, []byte("5\n"), 0o644)
+	v, _ := e.Env("x")
+	if d, err := e.Detail(ctx, v, true); err != nil || d.Readiness != Green || d.Stale.Stale != 0 {
+		t.Errorf("after the drift is gone: %+v %v", d, err)
+	}
+	if got := readiness(); got != Green {
+		t.Errorf("the summary still says %s", got)
+	}
+}
+
+// TestLiveResetWithoutSnapshot runs when GREENROOM_TEST_PG_DSN points at a
+// server where databases can be created.
+func TestLiveResetWithoutSnapshot(t *testing.T) {
+	dsn := os.Getenv("GREENROOM_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("GREENROOM_TEST_PG_DSN not set")
+	}
+	ctx := context.Background()
+	dep := config.Dependency{Name: "db", Kind: config.KindPostgres, DSN: dsn}
+	admin, err := sqlrun.Open(&dep, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	const db = "greenroom_no_snapshot"
+	admin.Exec(ctx, "DROP DATABASE IF EXISTS "+db, nil)
+	if err := admin.Exec(ctx, "CREATE DATABASE "+db, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec(ctx, "DROP DATABASE IF EXISTS "+db, nil)
+	u, _ := url.Parse(dsn)
+	u.Path = "/" + db
+	e := emptyEngine(t)
+	dir := filepath.Join(e.ws.EnvironmentsDir, "x")
+	env := config.Environment{Dependencies: []config.Dependency{{Name: "db", Kind: config.KindPostgres, DSN: u.String(), Reset: &config.Reset{Strategy: "template"}}}}
+	if err := config.WriteJSON(filepath.Join(dir, config.EnvironmentFile), env); err != nil {
+		t.Fatal(err)
+	}
+	set := seeds.Manifest{Steps: []seeds.Step{{Name: "wait", Kind: seeds.StepWait, Dependency: "db"}}}
+	if err := config.WriteJSON(filepath.Join(dir, config.SeedsDirName, "base", "v1", config.SeedFile), set); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Reset(ctx, "x", ResetOptions{Actor: "t"}); err == nil || !strings.Contains(err.Error(), "left alone") {
+		t.Errorf("reset without a snapshot: %v", err)
+	}
+	if n, err := admin.Scalar(ctx, "SELECT count(*) FROM pg_database WHERE datname='"+db+"'"); err != nil || n != "1" {
+		t.Errorf("the database is gone (%s, %v)", n, err)
 	}
 }

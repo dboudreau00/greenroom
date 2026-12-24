@@ -165,6 +165,10 @@ func (e *Engine) Summary(ctx context.Context, v *Env) EnvSummary {
 // Detail builds the environment page. drift controls whether drift queries
 // run (they hit the databases).
 func (e *Engine) Detail(ctx context.Context, v *Env, drift bool) (*EnvDetail, error) {
+	if drift {
+		// Before the summary, so that both say the same.
+		e.StaleReport(ctx, v, nil, true)
+	}
 	d := &EnvDetail{EnvSummary: e.Summary(ctx, v), Dir: v.Config.Dir}
 	latest := e.Latest(v.Config.Name)
 	now := e.Now()
@@ -175,6 +179,10 @@ func (e *Engine) Detail(ctx context.Context, v *Env, drift bool) (*EnvDetail, er
 		dv := DepView{Dependency: RedactDependency(dep), HasHeal: dep.Heal != nil, HasReset: dep.Reset != nil}
 		dv.CanSnapshot = (dep.Kind == config.KindPostgres && (dep.Snapshot == nil || dep.Snapshot.Strategy == "template")) ||
 			(dep.Kind == config.KindDocker && (dep.Snapshot == nil || dep.Snapshot.Strategy == "commit"))
+		if len(v.Seeds) == 0 && dep.Snapshot == nil {
+			// Only watched: without a seed set no reset could restore it.
+			dv.CanSnapshot = false
+		}
 		if r, ok := latest[dep.Name]; ok {
 			rr := r
 			dv.Latest = &rr
@@ -249,7 +257,9 @@ func (e *Engine) Detail(ctx context.Context, v *Env, drift bool) (*EnvDetail, er
 			results = append(results, r)
 		}
 	}
-	d.Stale, _ = e.StaleReport(ctx, v, results, drift)
+	if d.Stale, _ = e.StaleReport(ctx, v, results, false); d.Stale != nil {
+		d.Stale.DriftChecked = drift
+	}
 	d.Targets = []TargetBrief{}
 	for _, n := range v.Registry.Names() {
 		t := v.Config.Targets[n]
