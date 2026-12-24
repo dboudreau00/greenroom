@@ -37,6 +37,17 @@ func New(env *config.Environment) *Registry {
 	return &Registry{env: env, entries: map[string]*entry{}, local: local.New("")}
 }
 
+// Close ends the idle connections of a registry made for one operation.
+func (r *Registry) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.entries {
+		if c, ok := e.client.(*docker.Client); ok {
+			c.Close()
+		}
+	}
+}
+
 // Names lists target names in order.
 func (r *Registry) Names() []string {
 	var out []string

@@ -294,3 +294,85 @@ func SetPinText(b []byte, persona string, version int) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// AppendTopLevel adds values to the end of the top-level array key, which
+// is created when it is missing.
+func AppendTopLevel(b []byte, key string, values ...any) ([]byte, error) {
+	open, err := rootObject(b)
+	if err != nil {
+		return nil, err
+	}
+	m, ok, err := memberValue(b, open, key)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return SetTopLevel(b, key, values)
+	}
+	if b[m.valStart] != '[' {
+		return nil, fmt.Errorf("%s is not an array", key)
+	}
+	eol, indent := "\n", "    "
+	if bytes.Contains(b, []byte("\r\n")) {
+		eol = "\r\n"
+	}
+	s := &jsonScanner{b: b}
+	last, i := -1, s.skip(m.valStart+1)
+	for b[i] != ']' {
+		if last < 0 {
+			line := b[bytes.LastIndexByte(b[:i], '\n')+1 : i]
+			if len(bytes.TrimSpace(line)) == 0 && len(line) > 0 {
+				indent = string(line)
+			}
+		}
+		if last, err = s.value(i); err != nil {
+			return nil, err
+		}
+		if i = s.skip(last); b[i] == ',' {
+			i = s.skip(i + 1)
+		}
+	}
+	var ins bytes.Buffer
+	for k, v := range values {
+		if k > 0 || last >= 0 {
+			ins.WriteByte(',')
+		}
+		var text bytes.Buffer
+		enc := json.NewEncoder(&text)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent(indent, "  ")
+		if err := enc.Encode(v); err != nil {
+			return nil, err
+		}
+		ins.WriteString(eol + indent + string(bytes.ReplaceAll(bytes.TrimRight(text.Bytes(), "\n"), []byte("\n"), []byte(eol))))
+	}
+	if last < 0 {
+		ins.WriteString(eol + "  ")
+		last = m.valStart + 1
+	}
+	return splice(b, last, last, ins.Bytes()), nil
+}
+
+// SetIn sets key to v inside the top-level object parent, which is created
+// when it is missing.
+func SetIn(b []byte, parent, key string, v any) ([]byte, error) {
+	open, err := rootObject(b)
+	if err != nil {
+		return nil, err
+	}
+	m, ok, err := memberValue(b, open, parent)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return SetTopLevel(b, parent, map[string]any{key: v})
+	}
+	if b[m.valStart] != '{' {
+		return nil, fmt.Errorf("%s is not an object", parent)
+	}
+	val, err := marshalText(v)
+	if err != nil {
+		return nil, err
+	}
+	return setMember(b, m.valStart, key, val)
+}

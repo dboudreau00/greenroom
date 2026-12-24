@@ -71,6 +71,9 @@ type Workspace struct {
 	// LinkFetch tunes the client that fetches brand kits and assets from
 	// links people paste.
 	LinkFetch LinkFetch `json:"linkFetch,omitempty"`
+	// DesktopTools set to false keeps the portal from listing and opening
+	// tools on the machine it runs on. The CLI is not affected.
+	DesktopTools *bool `json:"desktopTools,omitempty"`
 
 	// BaseDir is the directory the workspace file lives in (not serialised).
 	BaseDir string `json:"-"`
@@ -120,7 +123,7 @@ type Environment struct {
 	Owner        string            `json:"owner,omitempty"`
 	Description  string            `json:"description,omitempty"`
 	StaleAfter   Duration          `json:"staleAfter,omitempty"`
-	Pin          Pin               `json:"pin"`
+	Pin          Pin               `json:"pin,omitzero"`
 	Targets      map[string]Target `json:"targets,omitempty"`
 	Dependencies []Dependency      `json:"dependencies"`
 	// Env holds extra environment variables made available to steps and DSNs.
@@ -132,6 +135,8 @@ type Environment struct {
 
 	Dir  string `json:"-"`
 	Path string `json:"-"`
+
+	secrets map[string]string
 }
 
 // Target kinds.
@@ -352,6 +357,7 @@ const (
 	DefaultTimeout         = 15 * time.Second
 	WorkspaceFile          = "greenroom.json"
 	EnvironmentFile        = "environment.json"
+	SecretsFile            = "secrets.env"
 	SeedsDirName           = "seeds"
 	SeedFile               = "seed.json"
 )
@@ -423,19 +429,29 @@ func LoadEnvironment(dir string) (*Environment, error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(abs, EnvironmentFile)
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(filepath.Join(abs, EnvironmentFile))
 	if err != nil {
 		return nil, err
 	}
-	env := &Environment{}
+	secrets, err := ReadSecrets(abs)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEnvironment(abs, b, secrets)
+}
+
+// ParseEnvironment reads the text of an environment.json as if it lay in
+// dir, with the values of its secrets file.
+func ParseEnvironment(dir string, b []byte, secrets map[string]string) (*Environment, error) {
+	path := filepath.Join(dir, EnvironmentFile)
+	env := &Environment{secrets: secrets}
 	if err := json.Unmarshal(stripComments(b), env); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	env.Dir = abs
+	env.Dir = dir
 	env.Path = path
 	if env.Name == "" {
-		env.Name = filepath.Base(abs)
+		env.Name = filepath.Base(dir)
 	}
 	env.expand()
 	if err := env.Validate(); err != nil {
@@ -623,6 +639,9 @@ func (e *Environment) expand() {
 		if v, ok := e.Env[k]; ok {
 			return v
 		}
+		if v, ok := e.secrets[k]; ok {
+			return v
+		}
 		return os.Getenv(k)
 	}
 	x := func(s string) string { return Expand(s, lookup) }
@@ -767,7 +786,13 @@ func WriteJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
+	return writeAtomic(path, append(b, '\n'), 0o644)
+}
+
+// WriteText is WriteJSON for text that is already rendered.
+func WriteText(path string, b []byte) error { return writeAtomic(path, b, 0o644) }
+
+func writeAtomic(path string, b []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -782,7 +807,7 @@ func WriteJSON(path string, v any) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Chmod(tmp, 0o644)
+		err = os.Chmod(tmp, mode)
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)

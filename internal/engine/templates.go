@@ -44,39 +44,47 @@ func (e *Engine) CreateEnvironment(templateName string, req templates.Request, d
 	}
 	e.createMu.Lock()
 	defer e.createMu.Unlock()
-	if _, err := e.Env(req.Name); err == nil {
-		return nil, fmt.Errorf("%w: %s", ErrExists, req.Name)
-	}
-	final := filepath.Join(e.ws.EnvironmentsDir, req.Name)
-	if _, err := os.Stat(final); err == nil {
-		return nil, fmt.Errorf("%w: %s", ErrExists, final)
-	}
-	if err := os.MkdirAll(e.ws.EnvironmentsDir, 0o755); err != nil {
+	if err := e.installEnv(req.Name, plan.Write); err != nil {
 		return nil, err
-	}
-	var b [4]byte
-	rand.Read(b[:])
-	tmp := filepath.Join(e.ws.EnvironmentsDir, "."+req.Name+".new-"+hex.EncodeToString(b[:]))
-	if err := plan.Write(tmp); err != nil {
-		os.RemoveAll(tmp)
-		return nil, err
-	}
-	if err := validateNewEnv(tmp); err != nil {
-		os.RemoveAll(tmp)
-		return nil, err
-	}
-	if err := os.Rename(tmp, final); err != nil {
-		os.RemoveAll(tmp)
-		return nil, err
-	}
-	if err := e.Reload(); err != nil {
-		e.log.Warn("reload after create", "env", req.Name, "err", err)
-	}
-	if _, err := e.Env(req.Name); err != nil {
-		return plan, fmt.Errorf("created %s but it did not load: %w", final, err)
 	}
 	e.log.Info("environment created", "env", req.Name, "template", templateName, "modules", strings.Join(plan.Modules, ","))
 	return plan, nil
+}
+
+// installEnv has write fill a hidden directory, checks that it loads and
+// moves it into place as environment name. The caller holds createMu.
+func (e *Engine) installEnv(name string, write func(dir string) error) error {
+	if _, err := e.Env(name); err == nil {
+		return fmt.Errorf("%w: %s", ErrExists, name)
+	}
+	final := filepath.Join(e.ws.EnvironmentsDir, name)
+	if _, err := os.Stat(final); err == nil {
+		return fmt.Errorf("%w: %s", ErrExists, final)
+	}
+	if err := os.MkdirAll(e.ws.EnvironmentsDir, 0o755); err != nil {
+		return err
+	}
+	var b [4]byte
+	rand.Read(b[:])
+	tmp := filepath.Join(e.ws.EnvironmentsDir, "."+name+".new-"+hex.EncodeToString(b[:]))
+	err := write(tmp)
+	if err == nil {
+		err = validateNewEnv(tmp)
+	}
+	if err == nil {
+		err = os.Rename(tmp, final)
+	}
+	if err != nil {
+		os.RemoveAll(tmp)
+		return err
+	}
+	if err := e.Reload(); err != nil {
+		e.log.Warn("reload after create", "env", name, "err", err)
+	}
+	if _, err := e.Env(name); err != nil {
+		return fmt.Errorf("created %s but it did not load: %w", final, err)
+	}
+	return nil
 }
 
 func validateNewEnv(dir string) error {
@@ -94,7 +102,8 @@ func validateNewEnv(dir string) error {
 			problems = append(problems, s.ID()+": "+p)
 		}
 	}
-	if _, ok := seeds.Find(sets, env.Pin.Persona, env.Pin.Version); !ok {
+	watched := len(sets) == 0 && env.Pin.Persona == ""
+	if _, ok := seeds.Find(sets, env.Pin.Persona, env.Pin.Version); !ok && !watched {
 		problems = append(problems, fmt.Sprintf("pin %s@v%d has no seed set", env.Pin.Persona, env.Pin.Version))
 	}
 	if len(problems) > 0 {

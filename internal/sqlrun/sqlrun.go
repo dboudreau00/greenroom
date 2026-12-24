@@ -437,7 +437,7 @@ func (c *cli) command(scalar string) (script string) {
 				}
 			}
 		} else {
-			conn = `-uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"`
+			return c.mysqlInImage(tool, `"${MYSQL_DATABASE:-$MARIADB_DATABASE}"`, scalar)
 		}
 		prefix := tool
 		if prefix != "" {
@@ -449,6 +449,16 @@ func (c *cli) command(scalar string) (script string) {
 		return fmt.Sprintf("%s%s --batch", prefix, conn)
 	}
 	return "false"
+}
+
+// mysqlInImage connects as root with the password variable of the official
+// mysql or mariadb image, passed in the environment and not as an argument.
+func (c *cli) mysqlInImage(tool, db, scalar string) string {
+	cmd := `MYSQL_PWD="${MYSQL_ROOT_PASSWORD:-$MARIADB_ROOT_PASSWORD}" ` + tool + ` -uroot -D ` + db
+	if scalar != "" {
+		return cmd + " -N -B -e " + targets.ShellQuote(scalar)
+	}
+	return cmd + " --batch"
 }
 
 func (c *cli) Ping(ctx context.Context) (string, error) {
@@ -540,11 +550,7 @@ func (r *rawCLI) command(scalar string) string {
 		if tool == "" {
 			tool = "mysql"
 		}
-		conn := `-uroot -p"$MYSQL_ROOT_PASSWORD" ` + targets.ShellQuote(r.mysqlDB)
-		if scalar != "" {
-			return fmt.Sprintf("%s %s -N -B -e %s", tool, conn, targets.ShellQuote(scalar))
-		}
-		return fmt.Sprintf("%s %s --batch", tool, conn)
+		return r.mysqlInImage(tool, targets.ShellQuote(r.mysqlDB), scalar)
 	}
 	return "false"
 }

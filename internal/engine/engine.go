@@ -15,6 +15,7 @@ import (
 	"github.com/dboudreau00/greenroom/internal/brand"
 	"github.com/dboudreau00/greenroom/internal/config"
 	"github.com/dboudreau00/greenroom/internal/demos"
+	"github.com/dboudreau00/greenroom/internal/desktop"
 	"github.com/dboudreau00/greenroom/internal/gaps"
 	"github.com/dboudreau00/greenroom/internal/probe"
 	"github.com/dboudreau00/greenroom/internal/registry"
@@ -58,6 +59,8 @@ type Engine struct {
 	demos    *demos.Store
 	gaps     *gaps.Store
 	fetcher  *webfetch.Client
+	// startTool is replaceable for tests.
+	startTool func(desktop.Launch) error
 	// Version is shown in the UI and the CLI.
 	Version string
 }
@@ -67,7 +70,7 @@ func New(ws *config.Workspace, store *state.Store, logger *slog.Logger) *Engine 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Engine{ws: ws, store: store, log: logger, Now: time.Now,
+	return &Engine{ws: ws, store: store, log: logger, Now: time.Now, startTool: desktop.Start,
 		envs: map[string]*Env{}, latest: map[string]map[string]probe.Result{}, active: map[string]*recorder{}, drift: map[string]knownDrift{}, Version: "dev",
 		brands:  brand.Open(store.Dir()),
 		demos:   demos.Open(store.Dir()),
