@@ -68,6 +68,18 @@ A reset without a snapshot is refused and the database is left alone. MySQL
 databases stay watched only, since there is no snapshot to restore, and so
 does the server's own `postgres` database.
 
+Worth knowing:
+
+- The snapshot is a template database on the same server, named
+  `<db>_<env>_golden`. It takes as much room as the database, and the user
+  needs `CREATEDB` and the right to end other sessions on the database.
+- A reset also restarts every connected container that is not a database.
+  Remove `reset` from a dependency in `environment.json` to leave it running.
+- Something that is already in the environment is not added twice.
+- A site with a certificate the machine does not trust is down. Set
+  `"insecure": true` on the dependency to accept it.
+- A URL is stored as pasted, query string included. Keep keys out of it.
+
 ## Passwords
 
 A password in a pasted connection string goes to
@@ -80,6 +92,12 @@ the `.gitignore` next to it. `environment.json` holds a placeholder:
 
 To keep it in the process environment instead, delete the line from
 `secrets.env` and set the variable, percent-encoded, where Greenroom runs.
+
+`secrets.env` does not travel with git. On another machine `greenroom
+validate` names every placeholder that nothing sets. On Windows the file is
+protected by the folder's permissions, not by its own. From the command
+line, `--password-env VAR` reads the password for a saved connection, or for
+an address without one, from a variable.
 
 ## Opening things in desktop tools
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -135,6 +136,10 @@ type Environment struct {
 
 	Dir  string `json:"-"`
 	Path string `json:"-"`
+
+	// Unset names the ${NAME} placeholders without a default that nothing
+	// fills: not env, not secrets.env, not the process environment.
+	Unset []string `json:"-"`
 
 	secrets map[string]string
 }
@@ -492,6 +497,8 @@ func LoadEnvironments(dir string) ([]*Environment, error) {
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
+var plainVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // ValidName reports whether s is safe to use as an environment, dependency,
@@ -644,7 +651,22 @@ func (e *Environment) expand() {
 		}
 		return os.Getenv(k)
 	}
-	x := func(s string) string { return Expand(s, lookup) }
+	// Targets fall back to the platform's default when a variable such as
+	// DOCKER_HOST is not set, so only dependencies are checked for gaps.
+	checked := false
+	x := func(s string) string {
+		if !checked {
+			return Expand(s, lookup)
+		}
+		for _, m := range plainVarRe.FindAllStringSubmatch(strings.ReplaceAll(s, "$$", ""), -1) {
+			_, inEnv := e.Env[m[1]]
+			_, inSecrets := e.secrets[m[1]]
+			if _, inProcess := os.LookupEnv(m[1]); !inEnv && !inSecrets && !inProcess && !slices.Contains(e.Unset, m[1]) {
+				e.Unset = append(e.Unset, m[1])
+			}
+		}
+		return Expand(s, lookup)
+	}
 	for name, t := range e.Targets {
 		t.Host = x(t.Host)
 		t.Server = x(t.Server)
@@ -657,6 +679,7 @@ func (e *Environment) expand() {
 		t.User = x(t.User)
 		e.Targets[name] = t
 	}
+	checked = true
 	for i := range e.Dependencies {
 		d := &e.Dependencies[i]
 		d.Address = x(d.Address)

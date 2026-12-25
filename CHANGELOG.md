@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.1
+
+Fixes from an audit of 0.8.0.
+
+- A Postgres snapshot that failed had already dropped the previous one. The
+  new copy is made first and replaces the old template only once it exists.
+- Connected databases get a snapshot name of their own environment
+  (`<db>_<env>_golden`), so two environments on one database no longer
+  overwrite each other's snapshot. Environments connected with 0.8.0 keep
+  `<db>_golden`; set `reset.template` and `snapshot.template` to separate
+  them.
+- The Docker client for Windows named pipes read and wrote through one file
+  object, a data race. Each direction has its own handle.
+- `golang.org/x/text` 0.45.0 (two advisories in 0.29.0), and release builds
+  use the latest Go 1.26 patch release.
+- Connecting something that is already in the environment is skipped with a
+  note instead of added again as `name-2`.
+- A `${NAME}` in a dependency that nothing sets is named by `greenroom
+  validate` and in the stale report, instead of surfacing as a failed
+  sign-in.
+- `greenroom connect --password-env VAR` for saved connections and addresses
+  without a password.
+- Portal: no Book a demo on an environment without seed sets.
+
 ## 0.8.0
 
 Connect what already runs, and open it in the tools on your desktop.

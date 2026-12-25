@@ -756,7 +756,14 @@ func (c *cli) validate(args []string) int {
 			status = "PROBLEMS"
 			code = 1
 		}
+		if len(env.Unset) > 0 {
+			status = "PROBLEMS"
+			code = 1
+		}
 		fmt.Fprintf(c.stdout, "%s: %d dependencies, %d targets, %d seed sets, %s\n", env.Name, len(env.Dependencies), len(env.Targets), len(sets), status)
+		for _, name := range env.Unset {
+			fmt.Fprintf(c.stdout, "    ${%s} is not set (%s or the process environment)\n", name, config.SecretsFile)
+		}
 		if serr != nil {
 			fmt.Fprintln(c.stdout, "   ", serr)
 		}

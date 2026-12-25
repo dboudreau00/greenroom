@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -13,7 +14,7 @@ import (
 	"github.com/dboudreau00/greenroom/internal/engine"
 )
 
-const connectUsage = `usage: greenroom connect <what>... [--name n] [--title t] [--to env] [--allow-changes] [--dry-run]
+const connectUsage = `usage: greenroom connect <what>... [--name n] [--title t] [--to env] [--allow-changes] [--dry-run] [--password-env VAR]
   what: postgres://user:pass@host/db, mysql://..., https://..., host:port, user@host (ssh),
         container:NAME, project:COMPOSE-PROJECT, k8s:CONTEXT/NAMESPACE/deployment/NAME,
         ec2:PROFILE/REGION/i-0123456789abcdef0
@@ -55,6 +56,7 @@ func (c *cli) connect(args []string) int {
 	to := fs.String("to", "", "add to this environment instead of creating one")
 	dockerHost := fs.String("docker-host", "", "Docker engine of container: and project: (unix://, npipe://, tcp://, ssh://user@host, wsl://DISTRO)")
 	allow := fs.Bool("allow-changes", false, "let Greenroom heal, snapshot and reset what is connected (default: only watch)")
+	pwEnv := fs.String("password-env", "", "environment variable holding the password for saved: connections and addresses without one")
 	dry := fs.Bool("dry-run", false, "test the connections without writing anything")
 	asJSON := fs.Bool("json", false, "print as JSON")
 	if err := fs.Parse(reorder(fs, args)); err != nil {
@@ -74,6 +76,9 @@ func (c *cli) connect(args []string) int {
 		it, err := parseItem(a, *dockerHost)
 		if err != nil {
 			return c.fail(err)
+		}
+		if *pwEnv != "" && (it.Kind == connect.ItemSaved || it.Kind == connect.ItemAddress) {
+			it.Password = os.Getenv(*pwEnv)
 		}
 		req.Items = append(req.Items, it)
 	}
