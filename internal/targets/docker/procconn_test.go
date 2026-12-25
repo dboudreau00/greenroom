@@ -60,13 +60,11 @@ func TestProcConnCloseEndsTheRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
-	for i := 0; i < 50; i++ {
-		if st := conn.(*procConn).cmd.ProcessState; st != nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	select {
+	case <-conn.(*procConn).done:
+	case <-time.After(5 * time.Second):
+		t.Error("the relay is still running")
 	}
-	t.Error("the relay is still running")
 }
 
 func TestDialCommand(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,8 +41,9 @@ type Draft struct {
 	// Added are the names of the dependencies the items became.
 	Added []string
 
-	opt   Options
-	names map[string]bool
+	opt       Options
+	names     map[string]bool
+	databases map[string]string
 }
 
 const maxItems = 40
@@ -57,13 +59,18 @@ func Build(ctx context.Context, env *config.Environment, items []Item, opt Optio
 	if len(items) > maxItems {
 		return nil, fmt.Errorf("%d things at once is too many (limit %d)", len(items), maxItems)
 	}
-	d := &Draft{Env: env, Secrets: map[string]string{}, opt: opt, names: map[string]bool{}}
+	d := &Draft{Env: env, Secrets: map[string]string{}, opt: opt, names: map[string]bool{}, databases: map[string]string{}}
+	targetsBefore := map[string]bool{}
+	for name := range env.Targets {
+		targetsBefore[name] = true
+	}
 	if env.Targets == nil {
 		env.Targets = map[string]config.Target{}
 	}
 	for _, dep := range env.Dependencies {
 		d.names[dep.Name] = true
 	}
+	before := len(env.Dependencies)
 	for i, it := range items {
 		if err := d.add(ctx, it); err != nil {
 			if len(items) > 1 {
@@ -71,8 +78,87 @@ func Build(ctx context.Context, env *config.Environment, items []Item, opt Optio
 			}
 			return nil, err
 		}
+		d.dropConnected(before)
+		before = len(d.Env.Dependencies)
+	}
+	if len(d.Added) == 0 {
+		return nil, errors.New("already connected: " + strings.Join(d.Notes, "; "))
+	}
+	used := map[string]bool{}
+	for _, dep := range d.Env.Dependencies {
+		used[dep.Target] = true
+		if dep.Via != nil {
+			used[dep.Via.Target] = true
+		}
+	}
+	for name := range env.Targets {
+		if !targetsBefore[name] && !used[name] {
+			delete(env.Targets, name)
+		}
 	}
 	return d, nil
+}
+
+var dsnPasswordRe = regexp.MustCompile(`:[^@/]*@`)
+
+// sameThing is equal for two dependencies that watch the same thing,
+// whatever they are called.
+func (d *Draft) sameThing(dep config.Dependency) string {
+	where := func(name string) string {
+		t := d.Env.Targets[name]
+		if t.Host == "${DOCKER_HOST}" {
+			t.Host = ""
+		}
+		return strings.Join([]string{t.Kind, t.Host, t.Context, t.Region, t.Profile, t.User, strconv.Itoa(t.Port)}, ",")
+	}
+	dsn, _, _ := strings.Cut(dsnPasswordRe.ReplaceAllString(dep.DSN, "@"), "?")
+	key := []string{dep.Kind, dep.Address, dep.URL, dsn, dep.Container, dep.Resource, dep.Namespace, dep.InstanceID, strings.Join(dep.Command, " "), where(dep.Target)}
+	if dep.Via != nil {
+		key = append(key, dep.Via.Container, dep.Via.Pod, dep.Via.InstanceID, where(dep.Via.Target))
+	}
+	return strings.Join(key, "|")
+}
+
+// dropConnected takes back the dependencies added since index from that an
+// earlier dependency already covers.
+func (d *Draft) dropConnected(from int) {
+	have := map[string]string{}
+	for _, dep := range d.Env.Dependencies[:from] {
+		have[d.sameThing(dep)] = dep.Name
+	}
+	kept := d.Env.Dependencies[:from:from]
+	for _, dep := range d.Env.Dependencies[from:] {
+		other, dup := have[d.sameThing(dep)]
+		if !dup {
+			kept = append(kept, dep)
+			continue
+		}
+		d.note("%s is already connected as %s", firstNonEmpty(dep.Title, dep.Name), other)
+		delete(d.names, dep.Name)
+		delete(d.Secrets, secretName(dep.Name))
+		delete(d.databases, dep.Name)
+		d.Added = slices.DeleteFunc(d.Added, func(n string) bool { return n == dep.Name })
+	}
+	d.Env.Dependencies = kept
+}
+
+// NameTemplates gives each database that was made resettable a snapshot
+// name of its own, so two environments on one database keep theirs apart.
+func (d *Draft) NameTemplates(env string) {
+	suffix := "_" + strings.NewReplacer("-", "_", ".", "_").Replace(env) + "_golden"
+	for i := range d.Env.Dependencies {
+		dep := &d.Env.Dependencies[i]
+		db, ok := d.databases[dep.Name]
+		if !ok || dep.Reset == nil || dep.Reset.Template != "" {
+			continue
+		}
+		if room := 59 - len(suffix); room < 1 {
+			continue
+		} else if len(db) > room {
+			db = db[:room]
+		}
+		dep.Reset.Template, dep.Snapshot.Template = db+suffix, db+suffix
+	}
 }
 
 func (d *Draft) add(ctx context.Context, it Item) error {
@@ -284,6 +370,7 @@ func (d *Draft) resettable(dep *config.Dependency, database string) {
 	default:
 		dep.Snapshot = &config.Snapshot{Strategy: "template"}
 		dep.Reset = &config.Reset{Strategy: "template"}
+		d.databases[dep.Name] = database
 	}
 }
 

@@ -34,6 +34,11 @@ func TestConnectCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	second, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
 	dir := t.TempDir()
 	for _, c := range []struct {
 		args string
@@ -42,7 +47,8 @@ func TestConnectCommand(t *testing.T) {
 	}{
 		{"connect " + ln.Addr().String() + " --dry-run", 0, "nothing written"},
 		{"connect " + ln.Addr().String() + " --name demo", 0, "created demo"},
-		{"connect " + ln.Addr().String() + " --to demo", 0, "added 1 dependencies to demo"},
+		{"connect " + ln.Addr().String() + " --to demo", 3, "already connected"},
+		{"connect " + second.Addr().String() + " " + ln.Addr().String() + " --to demo", 0, "added 1 dependencies to demo"},
 		{"check demo", 0, "all 2 dependencies up"},
 		{"connect nonsense", 3, "not recognised"},
 		{"open demo nope", 3, "not found"},

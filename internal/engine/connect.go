@@ -158,6 +158,7 @@ func (e *Engine) resolveConnection(ctx context.Context, req ConnectRequest) (*co
 			base.Name = "connected"
 		}
 	}
+	d.NameTemplates(base.Name)
 	if c.existing == nil || len(c.existing.Seeds) == 0 {
 		if c.baseline = d.Baseline(); c.baseline != nil {
 			base.Pin = config.Pin{Persona: connect.BaselinePersona, Version: 1}

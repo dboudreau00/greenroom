@@ -1157,7 +1157,7 @@
 
   function demosTab(d) {
     var list = d.demos || [];
-    var head = '<div class="table-title"><h3>Demos on this environment</h3><button class="btn small primary" id="act-book-tab"><span>Book a demo</span></button></div>';
+    var head = '<div class="table-title"><h3>Demos on this environment</h3>' + (d.seeds.length ? '<button class="btn small primary" id="act-book-tab"><span>Book a demo</span></button>' : '') + '</div>';
     if (!list.length) return '<div class="stagger"><section class="card" style="--i:0">' + head + '<div class="empty" style="padding:36px 24px"><span class="icon-tile">' + I.calendar + '</span><h2>No demos yet</h2><p>Book one and it is prepared, checked and held here.</p></div></section></div>';
     return '<div class="stagger"><section class="card table-wrap" style="--i:0">' + head + demoTable(list, {}, false) + '</section></div>';
   }
@@ -1766,7 +1766,7 @@
     return ring(d.readiness) +
       '<div class="titles"><h1>' + esc(d.title) + '</h1><p>' + esc(d.summary) + (d.lastProbe ? ' <span class="muted">(probed ' + ago(d.lastProbe) + ')</span>' : '') + '</p>' +
       (d.description ? '<p class="desc">' + esc(d.description) + '</p>' : '') + templateLine(d.template) + '</div>' +
-      '<div class="actions"><button class="btn ghost" id="act-book"><span>Book a demo</span></button><button class="btn' + (d.seeds.length ? '' : ' primary') + '" id="act-check"><span>Pre-call check</span></button>' +
+      '<div class="actions">' + (d.seeds.length ? '<button class="btn ghost" id="act-book"><span>Book a demo</span></button>' : '') + '<button class="btn' + (d.seeds.length ? '' : ' primary') + '" id="act-check"><span>Pre-call check</span></button>' +
       (d.seeds.length ? '<button class="btn primary shimmer" id="act-reset"' + (d.busy ? ' disabled' : '') + '><span>Reset to known good</span></button>' : '') + '</div>';
   }
   function noticesHtml(d, name) {

@@ -201,6 +201,9 @@ func (e *Engine) StaleReport(ctx context.Context, v *Env, results []probe.Result
 		rep.Items = append(rep.Items, StaleItem{Severity: sev, Dep: dep, Code: code, Message: msg, Fix: fix})
 	}
 
+	for _, name := range v.Config.Unset {
+		add("warn", "", "unset-variable", fmt.Sprintf("${%s} in environment.json is not set", name), "add it to "+config.SecretsFile+" or to the environment Greenroom runs in")
+	}
 	if v.SeedsErr != nil {
 		add("warn", "", "seeds-error", "seed sets could not all be read: "+v.SeedsErr.Error(), "fix the seed directory")
 	}

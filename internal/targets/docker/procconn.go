@@ -29,6 +29,7 @@ type procConn struct {
 	opened bool
 	head   []byte
 	once   sync.Once
+	done   chan struct{}
 }
 
 var distroRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -76,7 +77,7 @@ func dialProc(name string, argv []string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &procConn{cmd: cmd, in: in, out: out, stderr: &tail{}, name: name}
+	c := &procConn{cmd: cmd, in: in, out: out, stderr: &tail{}, name: name, done: make(chan struct{})}
 	cmd.Stderr = c.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -138,6 +139,7 @@ func (c *procConn) Close() error {
 			t := time.AfterFunc(2*time.Second, func() { c.cmd.Process.Kill() })
 			c.cmd.Wait()
 			t.Stop()
+			close(c.done)
 		}()
 	})
 	return nil
