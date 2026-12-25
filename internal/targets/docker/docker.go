@@ -39,7 +39,6 @@ type Client struct {
 	http    *http.Client
 	dial    func(ctx context.Context) (net.Conn, error)
 	base    string
-	scheme  string
 	verMu   sync.Mutex
 	version string
 }
