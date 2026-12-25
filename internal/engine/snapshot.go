@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -162,16 +161,30 @@ func (e *Engine) snapshotPostgres(ctx context.Context, v *Env, dep config.Depend
 	}
 	defer maint.Close()
 	runner.Close()
-	maint.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE false", pgIdent(tpl)), nil)
-	rec.Info(step, "dropping old template %s", tpl)
-	if err := pgDropDatabase(ctx, maint, tpl); err != nil {
+	// The new copy is made beside the old template, which is only replaced
+	// once the copy exists: a snapshot that fails keeps the previous one.
+	next := tpl
+	if len(next) > 59 {
+		next = next[:59]
+	}
+	next += "_new"
+	if err := pgDropDatabase(ctx, maint, next); err != nil {
 		return "", "", err
 	}
 	rec.Info(step, "creating template %s from %s (other sessions on %s are terminated)", tpl, db, db)
 	if err := pgRetry(ctx, func() error {
-		return maint.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", pgIdent(tpl), pgIdent(db)), nil)
+		return maint.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", pgIdent(next), pgIdent(db)), nil)
 	}, func() error { return pgTerminate(ctx, maint, db) }); err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w (the previous snapshot, if any, is unchanged)", err)
+	}
+	maint.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE false", pgIdent(tpl)), nil)
+	err = pgDropDatabase(ctx, maint, tpl)
+	if err == nil {
+		err = maint.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s RENAME TO %s", pgIdent(next), pgIdent(tpl)), nil)
+	}
+	if err != nil {
+		pgDropDatabase(ctx, maint, next)
+		return "", "", fmt.Errorf("could not replace template %s: %w", tpl, err)
 	}
 	if err := maint.Exec(ctx, fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE true", pgIdent(tpl)), nil); err != nil {
 		rec.Warn(step, "could not mark %s as a template (needs superuser): %v", tpl, err)
@@ -434,4 +447,3 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.2f GB", float64(n)/1024/1024/1024)
 }
 
-var errNoSnapshot = errors.New("no snapshot")
