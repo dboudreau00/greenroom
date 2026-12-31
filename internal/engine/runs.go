@@ -194,8 +194,9 @@ func (r *recorder) save(force bool) {
 
 func (r *recorder) snapshotLocked() *state.Run {
 	cp := *r.run
-	cp.Steps = append([]state.StepResult(nil), r.run.Steps...)
-	cp.Log = append([]state.LogLine(nil), r.run.Log...)
+	// Never nil: a run without steps is "steps": [], not null.
+	cp.Steps = append([]state.StepResult{}, r.run.Steps...)
+	cp.Log = append([]state.LogLine{}, r.run.Log...)
 	return &cp
 }
 
