@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -59,6 +60,8 @@ type Engine struct {
 	demos    *demos.Store
 	gaps     *gaps.Store
 	fetcher  *webfetch.Client
+	// processDockerHost is DOCKER_HOST as Greenroom was started with it.
+	processDockerHost string
 	// startTool is replaceable for tests.
 	startTool func(desktop.Launch) error
 	// Version is shown in the UI and the CLI.
@@ -70,7 +73,11 @@ func New(ws *config.Workspace, store *state.Store, logger *slog.Logger) *Engine 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Engine{ws: ws, store: store, log: logger, Now: time.Now, startTool: desktop.Start,
+	fromProcess := os.Getenv("DOCKER_HOST")
+	if fromProcess == "" && ws.DockerHost != "" {
+		applyDockerHost(ws.DockerHost)
+	}
+	return &Engine{processDockerHost: fromProcess, ws: ws, store: store, log: logger, Now: time.Now, startTool: desktop.Start,
 		envs: map[string]*Env{}, latest: map[string]map[string]probe.Result{}, active: map[string]*recorder{}, drift: map[string]knownDrift{}, Version: "dev",
 		brands:  brand.Open(store.Dir()),
 		demos:   demos.Open(store.Dir()),

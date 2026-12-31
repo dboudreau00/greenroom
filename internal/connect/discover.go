@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,10 @@ func isKnownEngine(ctx context.Context, host string) bool {
 }
 
 // wslDistros lists running distributions; asking a stopped one would boot it.
-func wslDistros(ctx context.Context) []string {
+func wslDistros(ctx context.Context) []string { return wslList(ctx, "--running") }
+
+// wslList runs wsl.exe -l with one more flag and returns the names.
+func wslList(ctx context.Context, flag string) []string {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
@@ -136,7 +140,7 @@ func wslDistros(ctx context.Context) []string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "wsl.exe", "-l", "--running", "-q")
+	cmd := exec.CommandContext(ctx, "wsl.exe", "-l", flag, "-q")
 	cmd.WaitDelay = time.Second
 	targets.HideConsole(cmd)
 	out, err := cmd.Output()
@@ -182,7 +186,12 @@ func readEngine(ctx context.Context, ref engineRef) Engine {
 	defer cli.Close()
 	list, err := cli.List(ctx)
 	if err != nil {
+		// Without the request it failed on, which says nothing here.
 		e.Message = err.Error()
+		if i := strings.LastIndex(e.Message, "\": "); i >= 0 {
+			e.Message = e.Message[i+3:]
+		}
+		e.Message, _, _ = strings.Cut(e.Message, " (is Docker Desktop running")
 		return e
 	}
 	e.OK = true
@@ -391,4 +400,75 @@ func BrowseEC2(ctx context.Context, profile, region string) ([]aws.Instance, err
 		}
 	}
 	return out, nil
+}
+
+// EngineStatus is a Docker engine of this machine and whether it answers.
+type EngineStatus struct {
+	Host    string `json:"host"`
+	Label   string `json:"label"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+// engineChoices names every engine with its own address, the platform's
+// default included, whatever DOCKER_HOST says.
+func engineChoices(ctx context.Context) []engineRef {
+	def := engineRef{"unix:///var/run/docker.sock", "Docker on this machine"}
+	if runtime.GOOS == "windows" {
+		def = engineRef{"npipe:////./pipe/docker_engine", "Docker Desktop"}
+	}
+	list := []engineRef{def}
+	current := os.Getenv("DOCKER_HOST")
+	for _, e := range engines(ctx) {
+		switch {
+		case e.host == "" && current != "" && current != def.host:
+			label := current
+			if d, ok := strings.CutPrefix(current, "wsl://"); ok {
+				label = "Docker in WSL (" + d + ")"
+			}
+			list = append(list, engineRef{current, label})
+		case e.host != "" && e.host != def.host:
+			list = append(list, e)
+		}
+	}
+	// Distributions that are not running are offered too, and not woken.
+	for _, d := range wslList(ctx, "--all") {
+		host := "wsl://" + d
+		if !slices.ContainsFunc(list, func(e engineRef) bool { return e.host == host }) {
+			list = append(list, engineRef{host, "Docker in WSL (" + d + ")"})
+		}
+	}
+	return list
+}
+
+// Engines pings the Docker engines of this machine.
+func Engines(ctx context.Context) []EngineStatus {
+	refs := engineChoices(ctx)
+	out := make([]EngineStatus, len(refs))
+	running := wslDistros(ctx)
+	var wg sync.WaitGroup
+	for i, r := range refs {
+		if d, ok := strings.CutPrefix(r.host, "wsl://"); ok && !slices.Contains(running, d) {
+			out[i] = EngineStatus{Host: r.host, Label: r.label, Message: "the distribution is not running; start it with: wsl -d " + d}
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e := askEngine(ctx, r)
+			out[i] = EngineStatus{Host: r.host, Label: r.label, OK: e.OK, Message: e.Message}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// IsEngine reports whether host is one of the engines Engines lists.
+func IsEngine(ctx context.Context, host string) bool {
+	for _, e := range engineChoices(ctx) {
+		if e.host == host {
+			return true
+		}
+	}
+	return false
 }

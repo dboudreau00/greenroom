@@ -72,6 +72,9 @@ type Workspace struct {
 	// LinkFetch tunes the client that fetches brand kits and assets from
 	// links people paste.
 	LinkFetch LinkFetch `json:"linkFetch,omitempty"`
+	// DockerHost is the engine a docker target without a host uses, when
+	// DOCKER_HOST is not set where Greenroom runs.
+	DockerHost string `json:"dockerHost,omitempty"`
 	// DesktopTools set to false keeps the portal from listing and opening
 	// tools on the machine it runs on. The CLI is not affected.
 	DesktopTools *bool `json:"desktopTools,omitempty"`
