@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // The functions here edit JSON-with-comments files in place, textually, so
@@ -175,8 +176,10 @@ func setMember(b []byte, open int, key string, value []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range members {
-		if m.key == key {
+	// Keys are matched the way the decoder reads them: without regard to
+	// case, the last one winning.
+	for i := len(members) - 1; i >= 0; i-- {
+		if m := members[i]; strings.EqualFold(m.key, key) {
 			return splice(b, m.valStart, m.valEnd, value), nil
 		}
 	}
@@ -216,8 +219,8 @@ func memberValue(b []byte, open int, key string) (jsonMember, bool, error) {
 	if err != nil {
 		return jsonMember{}, false, err
 	}
-	for _, m := range members {
-		if m.key == key {
+	for i := len(members) - 1; i >= 0; i-- {
+		if m := members[i]; strings.EqualFold(m.key, key) {
 			return m, true, nil
 		}
 	}
