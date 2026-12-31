@@ -29,7 +29,8 @@ A pass over the whole portal, reviewed and checked in a browser:
   they scroll past, and the dependency table fits at 1280 px.
 - Each page has its own title, unknown addresses say "Page not found", and
   a slow reply from the page you left no longer replaces the one you are on.
-- Errors stay on screen until dismissed. The first paint and the sign-in
+- Errors stay on screen until dismissed (the newest three; eight seconds
+  over an open dialog). The first paint and the sign-in
   page no longer wait for the web fonts, and sign-in returns you to the
   link you opened.
 - Heal asks before it restarts anything. Reset and snapshot dialogs stay
