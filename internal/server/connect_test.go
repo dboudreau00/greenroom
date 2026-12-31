@@ -24,6 +24,12 @@ func TestToolsOnlyAtThisMachine(t *testing.T) {
 		if code, body := call(t, "GET", local.URL+"/api/v1/tools", "", h...); code != 200 || !strings.Contains(body, `"local": false`) || strings.Contains(body, `"path"`) {
 			t.Errorf("%s: tools %d %s", name, code, body)
 		}
+		if code, body := call(t, "GET", local.URL+open, "", h...); code != 200 || !strings.Contains(body, `"local": false`) || !strings.Contains(body, `"options": []`) {
+			t.Errorf("%s: ways %d %s", name, code, body)
+		}
+	}
+	if code, body := call(t, "GET", local.URL+open, ""); code != 200 || !strings.Contains(body, `"local": true`) {
+		t.Errorf("local ways: %d %s", code, body)
 	}
 	if code, _ := call(t, "POST", anywhere.URL+open, `{"tool":"browser"}`); code != 403 {
 		t.Errorf("a portal that listens beyond loopback: %d", code)

@@ -16,6 +16,37 @@ Install in one line, and a setup panel on the first run.
 - `greenroom serve --open` on a portal that already runs opens it instead of
   failing on the port.
 
+A pass over the whole portal, reviewed and checked in a browser:
+
+- Dialogs take the keyboard focus, keep Tab inside, give the focus back on
+  close and close on Back. A click beside a dialog no longer throws away
+  what was typed in it, and its errors show where you are looking.
+- The page no longer loses your place every 30 seconds: focus, table scroll
+  and anything in progress survive the refresh.
+- Light theme status colors, the primary button and muted text now meet
+  WCAG AA contrast. Focus rings show on cards, tabs and segment buttons.
+- The header keeps its navigation on tablets, wide tables fade at the edge
+  they scroll past, and the dependency table fits at 1280 px.
+- Each page has its own title, unknown addresses say "Page not found", and
+  a slow reply from the page you left no longer replaces the one you are on.
+- Errors stay on screen until dismissed (the newest three; eight seconds
+  over an open dialog). The first paint and the sign-in
+  page no longer wait for the web fonts, and sign-in returns you to the
+  link you opened.
+- Heal asks before it restarts anything. Reset and snapshot dialogs stay
+  open when refused, and Reset warns when a dependency has no snapshot yet.
+- Demos: rename and reschedule a booked demo, log a missed one as held,
+  open the demo app from a ready or live demo, and booking errors in plain
+  words and local time. A debrief keeps a draft if you leave the page.
+- Brand "Fetch again", gap merge and journal delete ask first.
+
+Fixes from the same pass:
+
+- The page of a pre-call check run never loaded; neither did an unknown run.
+- The setup panel forgot "Starting the containers" after 30 seconds.
+- A failed drift or target check left its button or rows stuck.
+- The Stale tab counted informational items the summary did not.
+
 Fixes, found by fuzzing the parsers:
 
 - A MySQL address with a password and no user crashed the request.

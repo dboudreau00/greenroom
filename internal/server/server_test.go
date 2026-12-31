@@ -108,8 +108,8 @@ func TestLoginSessionAndCSRF(t *testing.T) {
 	form := url.Values{"token": {"wrong"}}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if resp, _ := do(t, req); resp.StatusCode != 401 {
-		t.Fatalf("wrong token: %d", resp.StatusCode)
+	if resp, body := do(t, req); resp.StatusCode != 401 || !strings.Contains(body, "That token is not right.") || !strings.Contains(body, `aria-invalid="true"`) || strings.Contains(body, "%!") {
+		t.Fatalf("wrong token: %d %s", resp.StatusCode, body)
 	}
 	form = url.Values{"token": {"secret"}}
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/login", strings.NewReader(form.Encode()))
@@ -137,6 +137,16 @@ func TestLoginSessionAndCSRF(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `"readiness": "amber"`) {
 		t.Fatalf("check: %d %s", resp.StatusCode, body)
 	}
+	// A check run has no steps; the portal needs a list, not null.
+	var rep struct {
+		RunID string `json:"runId"`
+	}
+	json.Unmarshal([]byte(body), &rep)
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/api/v1/environments/demo/runs/"+rep.RunID, nil)
+	req.AddCookie(cookie)
+	if resp, body := do(t, req); resp.StatusCode != 200 || !strings.Contains(body, `"steps": []`) || strings.Contains(body, `"log": null`) {
+		t.Fatalf("check run: %d %s", resp.StatusCode, body)
+	}
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/logout", nil)
 	req.AddCookie(cookie)
 	do(t, req)
@@ -146,8 +156,14 @@ func TestLoginSessionAndCSRF(t *testing.T) {
 		t.Fatalf("after logout: %d", resp.StatusCode)
 	}
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/login", nil)
-	if resp, body := do(t, req); resp.StatusCode != 200 || !strings.Contains(body, "Greenroom") {
-		t.Fatalf("login page: %d", resp.StatusCode)
+	// No action: the form must post to its own address so a deep link survives.
+	if resp, body := do(t, req); resp.StatusCode != 200 || !strings.Contains(body, "Greenroom") || strings.Contains(body, "action=") || strings.Contains(body, "%!") {
+		t.Fatalf("login page: %d %s", resp.StatusCode, body)
+	}
+	// The sign-in page needs its boot script before there is a session.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/assets/boot.js", nil)
+	if resp, _ := do(t, req); resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("boot.js: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 }
 

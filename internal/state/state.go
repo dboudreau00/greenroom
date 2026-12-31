@@ -511,6 +511,13 @@ func (s *Store) LoadRun(env, id string) (*Run, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, err
 	}
+	// Files written by older versions hold null for an empty list.
+	if r.Steps == nil {
+		r.Steps = []StepResult{}
+	}
+	if r.Log == nil {
+		r.Log = []LogLine{}
+	}
 	return &r, nil
 }
 
