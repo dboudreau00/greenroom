@@ -24,7 +24,7 @@ internal/sqlrun          SQL runner: pgx / mysql driver, or psql / mysql CLI thr
 internal/probe           one probe per dependency kind, returns Result with fingerprint
 internal/engine          check, stale, reset, snapshot, heal, scheduler, demo booking, debriefs and gaps, run recording, views
 internal/server          JSON API, SSE, auth, embedded UI
-internal/ui              index.html, app.js, style.css (no build step)
+internal/ui              index.html, boot.js, app.js, style.css (no build step)
 internal/example         embedded acme-demo used by "greenroom init"
 ```
 

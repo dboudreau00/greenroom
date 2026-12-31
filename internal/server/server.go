@@ -191,24 +191,30 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	s.renderLogin(w, "")
 }
 
+// loginIcon is the tab icon of internal/ui/index.html.
+const loginIcon = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%2322c55e' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='4.2' fill='%2322c55e'/%3E%3C/svg%3E">`
+
 func (s *Server) renderLogin(w http.ResponseWriter, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	note := ""
+	note, invalid := "", ""
 	if msg != "" {
-		note = `<p class="err">` + html.EscapeString(msg) + `</p>`
+		note = `<p class="err" id="login-err" role="alert">` + html.EscapeString(msg) + `</p>`
+		invalid = ` aria-invalid="true" aria-describedby="login-err"`
 	}
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Greenroom sign in</title>
+	// The form has no action, so it posts to this page's own address and keeps
+	// its #fragment: after signing in the browser lands on the page asked for.
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Greenroom sign in</title>%s
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<script src="/assets/boot.js"></script>
 <link rel="stylesheet" href="/assets/style.css"></head>
 <body class="login"><div class="login-spot"></div>
-<form method="post" action="/login" class="login-card card rise">
+<form method="post" class="login-card card rise">
 <div class="head"><svg width="38" height="38" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="9" stroke="#22c55e" stroke-width="2" opacity="0.9"/><circle cx="16" cy="16" r="4.2" fill="#22c55e"/><path d="M16 2.5a13.5 13.5 0 0 1 11.7 6.75" stroke="#22c55e" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/><path d="M16 29.5A13.5 13.5 0 0 1 4.3 22.75" stroke="#22c55e" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/></svg>
 <h1>Greenroom</h1><p>Enter the portal token to continue.</p></div>%s
-<div class="field"><label for="token">Portal token</label><input id="token" type="password" name="token" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" autofocus autocomplete="current-password"></div>
+<div class="field"><label for="token">Portal token</label><input id="token" type="password" name="token" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" autofocus autocomplete="current-password"%s></div>
 <button type="submit" class="btn primary" style="width:100%%"><span>Sign in</span></button>
 <p class="hint">The token is the one <span class="mono">greenroom serve</span> was started with.</p>
-</form></body></html>`, note)
+</form></body></html>`, loginIcon, note, invalid)
 }
 
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
@@ -217,14 +223,14 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.renderLogin(w, "bad form")
+		s.renderLogin(w, "The form could not be read.")
 		return
 	}
 	tok := r.Form.Get("token")
 	if subtle.ConstantTimeCompare([]byte(tok), []byte(s.opt.Token)) != 1 {
 		time.Sleep(500 * time.Millisecond)
 		w.WriteHeader(http.StatusUnauthorized)
-		s.renderLogin(w, "that token is not right")
+		s.renderLogin(w, "That token is not right.")
 		return
 	}
 	var b [24]byte
