@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0
+
+Install in one line, and a setup panel on the first run.
+
+- `install.ps1` and `install.sh`: download the latest release, check it
+  against its checksums and install it for the current user. On Windows
+  also a Start menu entry, the `greenroom` command, and `-Autostart`.
+- An empty workspace opens with a setup panel: pick the Docker engine among
+  the ones found (Docker Desktop, contexts, WSL distributions, running or
+  not), then connect what you run, start the bundled example with one click,
+  or begin from a template.
+- `dockerHost` in `greenroom.json` is the engine for docker targets that name
+  none, when `DOCKER_HOST` is not set. The Tools page changes it.
+- `greenroom serve --open` on a portal that already runs opens it instead of
+  failing on the port.
+
+Fixes, found by fuzzing the parsers:
+
+- A MySQL address with a password and no user crashed the request.
+- A database name containing `@` put the password in the wrong place.
+- Adding to an `environment.json` whose keys are capitalized differently
+  (`"Dependencies"`) wrote a second key instead of using the first.
+
 ## 0.8.1
 
 Fixes from an audit of 0.8.0.

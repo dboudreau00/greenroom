@@ -63,11 +63,36 @@ Connecting what you run, templates, personalization, demo bookings, debriefs and
   </tr>
   <tr>
     <td><img src="docs/screenshots/tour-seed-diff.png" width="430" alt="Seed set comparison"><br>Compare seed set versions</td>
-    <td></td>
+    <td><img src="docs/screenshots/tour-setup.png" width="430" alt="First-run setup"><br>First run: pick the Docker engine, then the first environment</td>
   </tr>
 </table>
 
 </details>
+
+## Install
+
+Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/dboudreau00/greenroom/main/install.ps1 | iex
+```
+
+Linux and macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dboudreau00/greenroom/main/install.sh | sh
+```
+
+Both install for the current user without administrator rights, and check
+the download against the release's checksums. On Windows you get a Start
+menu entry and the `greenroom` command; start Greenroom and the portal opens
+with a setup panel: pick the Docker engine it found (Docker Desktop, a
+context, or Docker inside WSL), then connect what you run, start the bundled
+example, or begin from a template. Elsewhere, run
+`greenroom -C ~/greenroom serve --open`.
+
+Download `install.ps1` to pass options: `-Autostart` to start the portal when
+you sign in, `-Version v0.8.1`, `-Dir`, `-Workspace`, `-Uninstall`.
 
 ## The problem
 
@@ -221,9 +246,10 @@ greenroom stale acme-demo                        # what drifted since
 greenroom serve --open                           # portal on http://127.0.0.1:8470
 ```
 
-With Docker inside WSL and Greenroom on Windows, set
-`DOCKER_HOST=wsl://<distribution>` first. `greenroom serve --open` in an empty
-directory works too: the portal then starts with Connect and the templates.
+`greenroom serve --open` in an empty directory does the same from the
+portal: its setup panel picks the Docker engine and starts the example. The
+engine is saved as `dockerHost` in `greenroom.json`; with Docker inside WSL
+and Greenroom on Windows that is `wsl://<distribution>`.
 
 ```
 $ greenroom check acme-demo
