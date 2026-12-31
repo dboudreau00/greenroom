@@ -153,8 +153,8 @@ func (s *Server) folderWays(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	res := engine.Ways{Options: []desktop.Option{}}
-	if s.isLocal(r) {
+	res := engine.Ways{Options: []desktop.Option{}, Local: s.isLocal(r)}
+	if res.Local {
 		res.Options = s.eng.FolderOptions(v)
 	}
 	writeJSON(w, http.StatusOK, res)

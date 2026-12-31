@@ -19,6 +19,8 @@ type Ways struct {
 	// Address is the connection string without its password, to copy.
 	Address string           `json:"address,omitempty"`
 	Options []desktop.Option `json:"options"`
+	// Local reports that tools were looked for: the caller is at this machine.
+	Local bool `json:"local"`
 }
 
 // Conns describes how desktop tools reach a dependency. A database inside a
@@ -123,7 +125,7 @@ func (e *Engine) Ways(ctx context.Context, v *Env, dep string, local bool) (*Way
 	if err != nil {
 		return nil, err
 	}
-	w := &Ways{Options: []desktop.Option{}}
+	w := &Ways{Options: []desktop.Option{}, Local: local}
 	if len(conns) > 0 && (conns[0].Kind == desktop.Postgres || conns[0].Kind == desktop.MySQL) {
 		c := conns[0]
 		u := url.URL{Scheme: c.Kind, Host: net.JoinHostPort(c.Host, strconv.Itoa(c.Port)), Path: "/" + c.Database}
