@@ -222,7 +222,7 @@
             '<a href="#/debriefs" class="small">Open the debrief queue</a></div></div>';
         }
         if (!envs.length) {
-          html += '<div class="card empty rise" style="margin-top:24px"><span class="icon-tile">' + I.folder + '</span><h2>No environments yet</h2><p>Connect a database, site, container or cluster you already run, or start from a template with sample data.</p><div class="actions" style="margin-top:16px"><button class="btn" data-act="new"><span>From a template</span></button><button class="btn primary" data-act="connect"><span>Connect environment</span></button></div></div>';
+          html += '<div id="setup" style="margin-top:24px"></div>';
         } else {
           html += demoStrip(res[1]) + '<div class="grid stagger">' + envs.map(envCard).join('') + '</div>';
         }
@@ -231,6 +231,7 @@
         if (nb) nb.addEventListener('click', newEnvDialog);
         document.getElementById('act-connect').addEventListener('click', function () { connectDialog(); });
         Array.prototype.forEach.call(app.querySelectorAll('[data-act]'), function (b) { b.addEventListener('click', function () { if (b.getAttribute('data-act') === 'new') newEnvDialog(); else connectDialog(); }); });
+        drawSetup();
         first = false;
       });
     };
@@ -258,6 +259,103 @@
   function templateLine(t) {
     if (!t || !t.name) return '';
     return '<div class="tpl-line"><span class="muted">' + esc(t.productType || t.name) + '</span>' + (t.modules || []).map(function (m) { return chip('green', m); }).join('') + '</div>';
+  }
+
+  // ---------- first-run setup ----------
+  var setup = { data: null, sel: null, dockerDone: false };
+  function engineRows(st, sel, name) {
+    return st.engines.map(function (e, i) {
+      return '<label class="check-row cn-row"><input type="radio" name="' + name + '" value="' + i + '"' + (e.host === sel ? ' checked' : '') + '><span class="cn-main"><b>' + esc(e.label) + '</b><span class="small muted cn-detail mono">' + esc(e.host) + '</span></span>' +
+        (e.ok ? badge('green', e.message, { dot: true, pulse: false }) : badge('grey', 'no answer')) + (e.ok ? '' : '<span class="xs muted setup-why">' + esc(e.message) + '</span>') + '</label>';
+    }).join('');
+  }
+  function engineDefault(st) {
+    if (st.dockerHost) return st.dockerHost;
+    var up = st.engines.filter(function (e) { return e.ok; })[0];
+    return up ? up.host : null;
+  }
+  function saveEngine(host) {
+    return api('/api/v1/setup', { method: 'POST', body: { dockerHost: host } }).then(function (st) { setup.data = st; return st; });
+  }
+  function engineName(st) {
+    var e = st.engines.filter(function (x) { return x.host === st.dockerHost; })[0];
+    return e ? e.label : st.dockerHost || 'Not chosen';
+  }
+  function drawSetup() {
+    var el = document.getElementById('setup');
+    if (!el) return;
+    if (!setup.data) {
+      el.innerHTML = '<div class="card pad"><div class="skel" style="width:220px;height:16px"></div><div class="skel" style="height:38px;margin-top:14px"></div><div class="skel" style="height:38px;margin-top:6px"></div></div>';
+      api('/api/v1/setup').then(function (st) { setup.data = st; drawSetup(); })
+        .catch(function (e) { el.innerHTML = '<div class="alert">' + I.alert + '<div><b>Could not look around</b>' + esc(e.message) + '</div></div>'; });
+      return;
+    }
+    var st = setup.data;
+    var one = st.fromProcess || setup.dockerDone;
+    if (setup.sel === null) setup.sel = engineDefault(st);
+    var step = function (n, title, done, current, body) {
+      return '<li class="setup-step' + (done ? ' done' : current ? ' current' : '') + '"><span class="setup-n" aria-hidden="true">' + (done ? I.check : n) + '</span><div class="setup-body"><h3>' + title + '</h3>' + body + '</div></li>';
+    };
+    var docker = one
+      ? '<p class="small muted">' + (st.fromProcess ? 'Set by DOCKER_HOST where Greenroom runs: <span class="mono dim">' + esc(st.dockerHost) + '</span>' : setup.skipped ? 'Skipped. Environments can still watch addresses and databases.' : esc(engineName(st)) + ' <span class="mono dim">' + esc(st.dockerHost) + '</span>') +
+        (st.fromProcess ? '' : ' <button class="btn ghost small" id="su-change"><span>Change</span></button>') + '</p>'
+      : '<p class="small muted">Containers are found, checked and restarted through this engine.</p><div class="setup-list" role="radiogroup" aria-label="Docker engine">' + engineRows(st, setup.sel, 'su-engine') + '</div>' +
+        '<div class="actions" style="margin-top:12px"><button class="btn primary" id="su-docker"' + (setup.sel === null ? ' disabled' : '') + '><span>Use this engine</span></button><button class="btn ghost" id="su-skip"><span>Skip, no Docker</span></button><button class="btn ghost small" id="su-again"><span>Look again</span></button></div>';
+    var choice = function (id, title, text) { return '<button type="button" class="tpl-card" id="' + id + '"' + (one ? '' : ' disabled') + '><b>' + title + '</b><span class="small muted">' + text + '</span></button>'; };
+    var first = '<div class="tpl-grid">' +
+      choice('su-connect', 'Connect what you run', 'A database, site, container or Compose project. Tested before it is saved.') +
+      choice('su-example', 'Start the example', 'Postgres, Redis and a web page under Docker Compose, with two seed sets.') +
+      choice('su-template', 'From a template', 'A new environment for the product modules a demo will show.') + '</div><div id="su-result"></div>';
+    el.innerHTML = '<section class="card setup rise"><div class="setup-head"><h2>Set up Greenroom</h2><span class="mono small muted" title="' + esc(st.workspace) + '">' + esc(st.workspace) + '</span></div>' +
+      '<ol class="setup-steps">' + step(1, 'Docker engine', one, !one, docker) + step(2, 'First environment', false, one, first) + '</ol></section>';
+    var on = function (id, fn) { var b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
+    Array.prototype.forEach.call(el.querySelectorAll('[name=su-engine]'), function (r) {
+      r.addEventListener('change', function () { setup.sel = st.engines[+r.value].host; document.getElementById('su-docker').disabled = false; });
+    });
+    on('su-docker', function () {
+      busy(document.getElementById('su-docker'), 'Saving');
+      saveEngine(setup.sel).then(function () { setup.dockerDone = true; setup.skipped = false; drawSetup(); })
+        .catch(function (e) { toast('Not saved', 'error', e.message); drawSetup(); });
+    });
+    on('su-skip', function () { setup.dockerDone = true; setup.skipped = true; drawSetup(); });
+    on('su-change', function () { setup.dockerDone = false; drawSetup(); });
+    on('su-again', function () { setup.data = null; setup.sel = null; drawSetup(); });
+    on('su-connect', function () { connectDialog(); });
+    on('su-template', newEnvDialog);
+    on('su-example', function () {
+      var b = document.getElementById('su-example'), out = document.getElementById('su-result');
+      b.disabled = true;
+      out.innerHTML = '<p class="small muted cn-wait" style="margin-top:12px">' + I.ring + ' Starting the containers. The first time this downloads three images.</p>';
+      api('/api/v1/example', { method: 'POST', body: { start: !setup.skipped } }).then(function (r) {
+        if (r.started) { toast('Example started', 'ok', r.name); location.hash = '#/env/' + r.name; return; }
+        out.innerHTML = '<div class="alert info" style="margin-top:12px">' + I.info + '<div style="min-width:0;flex:1"><b>The example is added. Start its containers with this command</b>' +
+          (r.error ? '<span class="small dim">' + esc(r.error) + '</span>' : '') + '<div class="open-addr" style="margin-top:8px"><span class="mono small">' + esc(r.command) + '</span><button class="btn small" id="su-copy"><span>Copy</span></button></div>' +
+          '<a class="small" href="#/env/' + esc(r.name) + '">Open the environment</a></div></div>';
+        on('su-copy', function () { navigator.clipboard.writeText(r.command).then(function () { toast('Copied', 'ok'); }).catch(function (e) { toast('Could not copy', 'error', e.message); }); });
+      }).catch(function (e) { out.innerHTML = '<div class="alert" style="margin-top:12px">' + I.alert + '<div><b>Not added</b>' + esc(e.message) + '</div></div>'; b.disabled = false; });
+    });
+  }
+  function engineDialog(done) {
+    api('/api/v1/setup').then(function (st) {
+      var sel = engineDefault(st);
+      modal({
+        width: 560,
+        title: '<h2>Docker engine</h2>',
+        body: st.fromProcess ? '<p class="lead">Set by DOCKER_HOST where Greenroom runs: <span class="mono dim">' + esc(st.dockerHost) + '</span>. Change it there.</p>'
+          : '<p class="lead">Docker targets that name no host use this engine. Saved in greenroom.json.</p><div class="setup-list" role="radiogroup" aria-label="Docker engine">' + engineRows(st, sel, 'ed-engine') + '</div>',
+        footer: '<button class="btn ghost" data-close><span>Cancel</span></button>' + (st.fromProcess ? '' : '<button class="btn primary" id="ed-go"' + (sel === null ? ' disabled' : '') + '><span>Use this engine</span></button>')
+      }, function (root, close) {
+        Array.prototype.forEach.call(root.querySelectorAll('[name=ed-engine]'), function (r) {
+          r.addEventListener('change', function () { sel = st.engines[+r.value].host; root.querySelector('#ed-go').disabled = false; });
+        });
+        var go = root.querySelector('#ed-go');
+        if (go) go.addEventListener('click', function () {
+          busy(go, 'Saving');
+          saveEngine(sel).then(function () { close(); toast('Docker engine saved', 'ok'); if (done) done(); })
+            .catch(function (e) { toast('Not saved', 'error', e.message); go.disabled = false; go.innerHTML = '<span>Use this engine</span>'; });
+        });
+      });
+    }).catch(function (e) { toast('Could not look for engines', 'error', e.message); });
   }
 
   // ---------- connect what already runs ----------
@@ -501,7 +599,8 @@
     envView = null;
     setCrumbs([{ label: 'Tools' }]);
     app.innerHTML = '<div class="spotlight"></div><div class="page"><header class="rise"><h1>Tools</h1></header><div class="skel" style="height:120px;margin-top:24px"></div></div>';
-    api('/api/v1/tools').then(function (t) {
+    Promise.all([api('/api/v1/tools'), api('/api/v1/setup').catch(function () { return null; })]).then(function (res) {
+      var t = res[0], st = res[1];
       var groups = {};
       t.tools.forEach(function (x) { (groups[x.group] = groups[x.group] || []).push(x); });
       var kinds = { postgres: 'Postgres', mysql: 'MySQL', docker: 'containers', kubernetes: 'Kubernetes', ec2: 'EC2', ssh: 'SSH hosts', folder: 'environment files', web: 'web pages' };
@@ -511,7 +610,10 @@
             return '<section class="card pad" style="--i:' + i + '"><h3>' + esc(g) + '</h3><ul class="tool-list">' + groups[g].map(function (x) {
               return '<li><b>' + esc(x.name) + '</b><span class="small muted">' + esc(x.opens.map(function (k) { return kinds[k] || k; }).join(', ')) + '</span><span class="mono xs muted" title="' + esc(x.path) + '">' + esc(x.path) + '</span></li>';
             }).join('') + '</ul></section>';
-          }).join('') + '</div>' + (t.missing.length ? '<p class="small muted section">Not installed: ' + esc(t.missing.join(', ')) + '.</p>' : '')) + '</div>';
+          }).join('') + '</div>' + (t.missing.length ? '<p class="small muted section">Not installed: ' + esc(t.missing.join(', ')) + '.</p>' : '')) +
+        (st ? '<section class="card pad env-files rise"><div style="min-width:0"><h3>Docker engine</h3><span class="small muted">' + esc(st.fromProcess ? 'Set by DOCKER_HOST' : st.dockerHost ? engineName(st) : 'Platform default') + ' <span class="mono">' + esc(st.dockerHost) + '</span></span></div>' + (st.fromProcess ? '' : '<div class="actions"><button class="btn small" id="act-engine"><span>Change</span></button></div>') + '</section>' : '') + '</div>';
+      var eb = document.getElementById('act-engine');
+      if (eb) eb.addEventListener('click', function () { engineDialog(renderTools); });
     }).catch(function (e) { app.innerHTML = '<div class="alert">' + I.alert + '<div><b>Could not look for tools</b>' + esc(e.message) + '</div></div>'; });
   }
 
@@ -1758,7 +1860,7 @@
     var stale = d.stale ? d.stale.stale : 0;
     return stat(0, 'Pinned seed set', '<span class="mono">' + esc(d.pinned || 'none') + '</span>', '', 'mono green') +
       stat(1, 'Applied', '<span class="mono">' + esc(d.applied ? d.applied.setId : 'none') + '</span>', d.applied ? ago(d.applied.at) + (d.applied.brand ? ' for ' + d.applied.brand.name : '') : 'never reset', 'mono') +
-      stat(2, 'Dependencies', '', d.down ? d.down + ' down' : d.warn ? d.warn + ' warn' : 'all up', d.down ? 'amber' : '', { v: d.deps }) +
+      stat(2, 'Dependencies', '', d.down ? d.down + ' down' : d.warn ? d.warn + ' warn' : d.lastProbe ? 'all up' : 'not probed yet', d.down ? 'amber' : '', { v: d.deps }) +
       stat(3, 'Uptime 24h', '', d.lastProbe ? 'all dependencies' : 'no samples yet', '', { v: d.lastProbe ? d.uptime24h : 0, d: 2, s: '%' }) +
       stat(4, 'Stale items', '', 'limit ' + d.staleAfter, stale ? 'amber' : '', { v: stale });
   }

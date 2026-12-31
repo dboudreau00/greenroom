@@ -94,6 +94,7 @@ func (s *Server) routes() {
 	s.debriefRoutes()
 	s.seedRoutes()
 	s.connectRoutes()
+	s.setupRoutes()
 }
 
 func (s *Server) withHeaders(next http.Handler) http.Handler {

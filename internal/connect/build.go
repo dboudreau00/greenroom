@@ -321,22 +321,23 @@ func (d *Draft) sql(a address, name string) {
 		}
 		u.RawQuery = url.Values{param: {a.tls}}.Encode()
 	}
+	// The address is put together from its parts: the password placeholder
+	// goes in as text, since url.URL would escape it, and everything else
+	// that could read as a placeholder is doubled.
+	who := ""
 	if a.sql.User != "" {
-		u.User = url.User(a.sql.User)
+		who = url.User(a.sql.User).String()
 	}
-	dsn := u.String()
+	who = strings.ReplaceAll(who, "$", "$$")
 	if a.sql.Password != "" {
-		// The placeholder goes in as text, since url.URL would escape it.
-		// Everything else that could read as one is doubled first.
 		key := secretName(dep.Name)
-		dsn = strings.ReplaceAll(dsn, "$", "$$")
-		at := strings.LastIndex(dsn, "@")
-		dsn = dsn[:at] + ":${" + key + "}" + dsn[at:]
+		who += ":${" + key + "}"
 		d.Secrets[key] = strings.TrimPrefix(url.UserPassword("", a.sql.Password).String(), ":")
-	} else {
-		dsn = strings.ReplaceAll(dsn, "$", "$$")
 	}
-	dep.DSN = dsn
+	if who != "" {
+		who += "@"
+	}
+	dep.DSN = a.kind + "://" + who + strings.ReplaceAll(strings.TrimPrefix(u.String(), a.kind+"://"), "$", "$$")
 	d.resettable(dep, a.sql.Database)
 }
 

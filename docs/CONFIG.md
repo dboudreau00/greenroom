@@ -19,6 +19,7 @@ Sits at the workspace root. Every field is optional.
 | `sampleRetention` | `720h` | How long uptime samples are kept. |
 | `healCooldown` | `5m` | Minimum gap between heals of the same dependency, manual or automatic. |
 | `token` | none | Portal and API token. `GREENROOM_TOKEN` overrides. Without a token the portal only binds to loopback. |
+| `dockerHost` | platform default | The engine for docker targets that name no host, when `DOCKER_HOST` is not set where Greenroom runs: `wsl://Ubuntu`, `ssh://user@host`, `tcp://host:2375`, a pipe or a socket. The portal's setup panel and Tools page write it. |
 | `desktopTools` | `true` | `false` keeps the portal from listing saved connections and opening desktop tools; see [CONNECT.md](CONNECT.md). |
 | `linkFetch` | public only | `{ "allowPrivate": false, "timeout": "15s" }`. The client that fetches brand kits from pasted links. `allowPrivate` lets it reach loopback, private and link-local addresses on any port; see [PERSONALIZE.md](PERSONALIZE.md). |
 

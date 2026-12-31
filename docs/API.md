@@ -12,6 +12,9 @@ the portal session cookie. Responses are JSON. Errors are
 | POST | `/api/v1/reload` | Re-read environment and seed files. |
 | GET | `/api/v1/templates` | Environment templates with their modules, personas and params. |
 | POST | `/api/v1/environments` | Create an environment from a template. Body `{"template":"saas-web","name":"acme-crm","title":"Acme CRM","modules":["billing"],"persona":"cfo","params":{"webPort":"8096"},"dryRun":false}`. 201 with the plan, 200 for a dry run, 409 when the name is taken. |
+| GET | `/api/v1/setup` | First-run state: the workspace, the Docker engines found with whether each answers, the chosen `dockerHost`, and `fromProcess` when `DOCKER_HOST` decides it. |
+| POST | `/api/v1/setup` | Body `{"dockerHost":"wsl://Ubuntu"}`, one of the engines listed or empty for the platform default. Saved in `greenroom.json` and applied at once. 409 when `DOCKER_HOST` is set where Greenroom runs. |
+| POST | `/api/v1/example` | Add the bundled example environment. Body `{"start":true}` also runs `docker compose up` for a browser on the machine Greenroom runs on; otherwise `command` is the line to run. 201, 409 when it exists. |
 | GET | `/api/v1/connect/sources` | What can be connected: Docker engines with their projects and containers, Kubernetes contexts, AWS profiles and, at this machine only (`local`), saved connections, SSH hosts and listening ports. |
 | GET | `/api/v1/connect/kubernetes?context=&namespace=` | Workloads and namespaces of a context. 502 when the cluster does not answer. |
 | GET | `/api/v1/connect/ec2?profile=&region=` | Instances of a region. |
