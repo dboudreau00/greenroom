@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -284,6 +285,17 @@ func (c *cli) serve(args []string) int {
 	if os.Getenv("GREENROOM_INSECURE") == "1" {
 		*insecure = true
 	}
+	if *openPortal {
+		// A second start, such as another click on the shortcut, shows the
+		// portal that already runs instead of failing on the port.
+		if url := runningPortal(*listen); url != "" {
+			fmt.Fprintln(c.stderr, "Greenroom is already running: opening", url)
+			if err := desktop.OpenURL(url); err != nil {
+				return c.fail(err)
+			}
+			return 0
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewTextHandler(c.stderr, nil))
@@ -307,6 +319,30 @@ func (c *cli) serve(args []string) int {
 		return c.fail(err)
 	}
 	return 0
+}
+
+// runningPortal returns the address of a Greenroom portal that already
+// answers on the listen address, or "".
+func runningPortal(listen string) string {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return ""
+	}
+	url := "http://localhost:" + port + "/"
+	client := http.Client{Timeout: 700 * time.Millisecond}
+	resp, err := client.Get(url + "healthz")
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var health struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&health) != nil || !health.OK || health.Version == "" {
+		return ""
+	}
+	return url
 }
 
 // ---- check ----
